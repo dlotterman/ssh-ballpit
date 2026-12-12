@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"strings"
 	"time"
 )
@@ -32,7 +32,7 @@ func renderPrompt(custom *string, fallback string) (string, error) {
 	}
 	remainder := strings.ReplaceAll(*custom, "{{.Default}}", "")
 	if strings.TrimSpace(*custom) == "" || strings.Contains(remainder, "{{") {
-		return "", fmt.Errorf("expected nonempty text with optional {{.Default}}")
+		return "", errors.New("expected nonempty text with optional {{.Default}}")
 	}
 	return strings.ReplaceAll(*custom, "{{.Default}}", fallback), nil
 }

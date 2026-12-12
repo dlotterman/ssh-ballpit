@@ -2,16 +2,15 @@
 
 See [the tier1 approval guide](../../../docs/tier1.md#gpu-in-krun).
 
-Build on **u6**, as its unprivileged `agent` user. The older u5 build-host
-instructions do not apply: that hardware has been repurposed as u6.
+Run `build.sh` as an unprivileged user on the inference host.
 
 `build.sh` creates a separate user-owned runtime bundle. It intentionally does
-not run sudo or replace the system libkrun used by existing t3 agents.
+not run sudo or replace the system libkrun.
 The administrator installs only the render-server executable at the fixed path
 expected by the packaged krun. Each later rebuild requires that root-owned copy
 to match the newly staged executable before the model helper starts the profile.
 
-The build uses the existing u6 firmware; its observed SHA-256 was:
+The build uses the host firmware at `/usr/lib64/libkrunfw.so.5.6.4`; its observed SHA-256 was:
 
 ```
 5ec9c03e97e2f6df7817b702eb8bfbc090b36c14186b33ddef4a2e9bfccb1c24

@@ -260,7 +260,7 @@ func checkCommand(ctx context.Context, config Config, user, command string, outp
 	}
 	results, safe, _ := newApprovalReviewer(config).check(ctx, user, mapping.BackendUser, command)
 	source = ""
-	if len(results) == 1 && results[0].Tier1 != nil && safe {
+	if isTier1Approval(results, safe) {
 		source = "tier1"
 	}
 	if err := writeCheckOutput(output, checkOutput{Safe: safe, Source: source, Reviewers: results}); err != nil {

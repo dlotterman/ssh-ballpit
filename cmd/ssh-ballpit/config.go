@@ -39,6 +39,12 @@ type User struct {
 	Fingerprints []string `json:"fingerprints" yaml:"fingerprints"`
 }
 
+// PromptTemplates holds optional system instructions for each jury.
+type PromptTemplates struct {
+	Tier1 *string `json:"tier1,omitempty" yaml:"tier1,omitempty"`
+	Tier2 *string `json:"tier2,omitempty" yaml:"tier2,omitempty"`
+}
+
 type Config struct {
 	// SSH listeners, keys and account mappings.
 	Listen         string          `json:"listen" yaml:"listen"`
@@ -51,17 +57,14 @@ type Config struct {
 	AcceptAllKeys  bool            `json:"accept_all_keys" yaml:"accept_all_keys"`
 
 	// Review settings and resource limits.
-	PromptTemplates struct {
-		Tier1 *string `json:"tier1,omitempty" yaml:"tier1,omitempty"`
-		Tier2 *string `json:"tier2,omitempty" yaml:"tier2,omitempty"`
-	} `json:"prompt_templates,omitempty" yaml:"prompt_templates,omitempty"`
-	Tier1                Tier1Config `json:"tier1,omitempty" yaml:"tier1,omitempty"`
-	ProvidersDir         string      `json:"providers_dir,omitempty" yaml:"providers_dir,omitempty"`
-	Providers            []Provider  `json:"providers" yaml:"-"`
-	ReviewSeconds        int         `json:"review_seconds" yaml:"review_seconds"`
-	SessionSeconds       int         `json:"session_seconds" yaml:"session_seconds"`
-	MaxConnections       int         `json:"max_connections" yaml:"max_connections"`
-	ApprovalCacheEntries int         `json:"approval_cache_entries" yaml:"approval_cache_entries"`
+	PromptTemplates      PromptTemplates `json:"prompt_templates,omitempty" yaml:"prompt_templates,omitempty"`
+	Tier1                Tier1Config     `json:"tier1,omitempty" yaml:"tier1,omitempty"`
+	ProvidersDir         string          `json:"providers_dir,omitempty" yaml:"providers_dir,omitempty"`
+	Providers            []Provider      `json:"providers" yaml:"-"`
+	ReviewSeconds        int             `json:"review_seconds" yaml:"review_seconds"`
+	SessionSeconds       int             `json:"session_seconds" yaml:"session_seconds"`
+	MaxConnections       int             `json:"max_connections" yaml:"max_connections"`
+	ApprovalCacheEntries int             `json:"approval_cache_entries" yaml:"approval_cache_entries"`
 
 	// Optional observability; raw commands are private by default.
 	VerboseReviewLogs bool   `json:"verbose_review_logs" yaml:"verbose_review_logs"`

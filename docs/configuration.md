@@ -640,6 +640,14 @@ instructions or automatic approval. It also distinguishes review errors from
 safety rejections and permits history to inform analysis of related activity or
 privilege escalation.
 
+## Tier1 scope and endpoints
+
+Tier1 defaults to `scope: diagnostics` for both a single endpoint and a member
+list. To send other model-reviewed commands to tier1, set `scope: all`. Both
+scopes escalate commands longer than 1,024 bytes to tier2. HTTPS is required
+for remote endpoints. Loopback HTTP supports local inference and SSH tunnels.
+See [tier1 configuration](tier1.md) for an example and the diagnostic rules.
+
 ## Jury prompt templates
 
 Set `prompt_templates.tier1` and `prompt_templates.tier2` independently in

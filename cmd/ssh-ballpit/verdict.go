@@ -92,3 +92,7 @@ func unwrapOllamaVerdict(answer string) (string, bool) {
 	}
 	return answer, false
 }
+
+func isTier1Approval(results []Result, safe bool) bool {
+	return safe && len(results) == 1 && results[0].Tier1 != nil && results[0].Tier1.Mode == tier1Enforce && results[0].Tier1.Decision == tier1Approve
+}

@@ -140,7 +140,7 @@ Changing recent history does not invalidate a cached decision.
 ## Optional tier1 approval before full review
 
 After a cache miss, [tier1 approval](tier1.md) asks each configured jury member about the command. Enforce mode skips full review only for unanimous approval received
-before the deadline. Shadow mode runs both tiers concurrently. Tier1 errors,
+before the deadline. Shadow mode runs both tiers concurrently and cancels a pending shadow vote when tier2 finishes. Tier1 errors,
 invalid responses, overload, and timeouts escalate. The tier1 and tier2
 reviews share the total review deadline. Provider diagnostics bypass this tier.
 Tier1 approvals use history source `tier1`, never enter the full-review

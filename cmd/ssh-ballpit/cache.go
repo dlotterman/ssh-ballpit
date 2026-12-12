@@ -27,7 +27,11 @@ func newApprovalReviewer(config Config) *approvalReviewer {
 	if config.ApprovalCacheEntries == 0 {
 		config.ApprovalCacheEntries = defaultApprovalCacheEntries
 	}
-	return &approvalReviewer{config: config, tier1: newTier1Approver(config.Tier1), entries: make(map[[32]byte]*list.Element), histories: make(map[[2]string]recentHistory)}
+	tier1 := newTier1Approver(config.Tier1)
+	if tier1 != nil {
+		tier1.verbose = config.VerboseReviewLogs
+	}
+	return &approvalReviewer{config: config, tier1: tier1, entries: make(map[[32]byte]*list.Element), histories: make(map[[2]string]recentHistory)}
 }
 
 func (r *approvalReviewer) check(ctx context.Context, user, backendUser, command string) (results []Result, safe, hit bool) {
@@ -72,26 +76,33 @@ func (r *approvalReviewer) check(ctx context.Context, user, backendUser, command
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(reviewSeconds)*time.Second)
 	defer cancel()
 	var tier1 *Tier1Decision
+	var shadowStarted time.Time
 	var shadow chan *Tier1Decision
-	if r.tier1 != nil && r.tier1.config.Mode == "shadow" {
+	if r.tier1 != nil && r.tier1.config.Mode == tier1Shadow {
 		// The advisory jury must not consume tier2's time before tier2 starts.
+		shadowStarted = time.Now()
 		shadow = make(chan *Tier1Decision, 1)
 		go func() { shadow <- r.tier1.check(ctx, command) }()
 	} else {
 		tier1 = r.tier1.check(ctx, command)
 	}
-	if tier1 != nil && tier1.Mode == "enforce" && tier1.Decision == "approve" && ctx.Err() == nil {
+	if tier1 != nil && tier1.Mode == tier1Enforce && tier1.Decision == tier1Approve && ctx.Err() == nil {
 		r.observeTier1(tier1, "skipped")
 		r.remember(user, backendUser, command, true, "tier1")
 		// Never cache a tier1 approval as a unanimous full-review approval.
 		return []Result{{Name: "tier1", Tier1: tier1, Safe: true}}, true, false
 	}
 	results, safe = reviewWithHistory(ctx, r.config, backendUser, command, r.historySnapshot(user, backendUser))
-	if shadow != nil {
-		tier1 = <-shadow
-	}
 	if ctx.Err() != nil {
 		safe = false
+	}
+	if shadow != nil {
+		select {
+		case tier1 = <-shadow:
+		default:
+			// cancel() on return stops the unfinished sample without delaying execution.
+			tier1 = &Tier1Decision{Mode: tier1Shadow, Decision: tier1Escalate, Reason: tier1Superseded, DurationMS: time.Since(shadowStarted).Milliseconds()}
+		}
 	}
 	if tier1 != nil {
 		outcome := "error"
@@ -128,9 +139,9 @@ func (r *approvalReviewer) check(ctx context.Context, user, backendUser, command
 	return results, safe, false
 }
 
-func (r *approvalReviewer) observeTier1(d *Tier1Decision, full string) {
+func (r *approvalReviewer) observeTier1(d *Tier1Decision, tier2Outcome string) {
 	if r.config.metrics != nil {
-		r.config.metrics.tier1Decisions.WithLabelValues(d.Mode, d.Decision, d.Reason, full).Inc()
+		r.config.metrics.tier1Decisions.WithLabelValues(d.Mode, d.Decision, d.Reason, tier2Outcome).Inc()
 		r.config.metrics.tier1Duration.Observe(float64(d.DurationMS) / 1000)
 	}
 }

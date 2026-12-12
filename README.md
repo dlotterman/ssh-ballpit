@@ -56,7 +56,7 @@ decisions, execution and exit statuses in detail.
 The optional [tier1 jury](docs/tier1.md) reviews commands first. In enforce
 mode, unanimous approval skips tier2. Tier1 defaults off. Shadow mode records
 the tier1 decision and lets tier2 decide. A reproducible rootless
-Podman/krun model setup and measured u6 results are included in that guide.
+Podman/krun model setup and synthetic probe results are included in that guide.
 
 ### Production
 

@@ -20,7 +20,33 @@ func TestTier1Eligibility(t *testing.T) {
 			t.Errorf("unexpected escalation: %s", command)
 		}
 	}
-	for _, command := range []string{"", "uname\xff", "cat ~/.ssh/id_ed25519", "systemctl restart nginx", "systemctl is-active --host=evil", "systemctl is-active nginx extra", "uname -a > /tmp/x", "uname -a 2>/dev/null", "free -s 1", "uname &", "! uname", "uname | cat", "uname $(id)", "uname `id`", "uname $X", "PATH=/tmp uname", "uname; rm -rf /", "(uname)", "{ uname; }", "for x in a; do uname; done", "uname *", "uname \\-a", "'uname' -a", "df /secret", "df --output=source", strings.Repeat("uname;", 9), strings.Repeat(" ", 1024) + "uname"} {
+	for _, command := range []string{
+		"",
+		"uname\xff",
+		"cat ~/.ssh/id_ed25519",
+		"systemctl restart nginx",
+		"systemctl is-active --host=evil",
+		"systemctl is-active nginx extra",
+		"uname -a > /tmp/x",
+		"uname -a 2>/dev/null",
+		"free -s 1",
+		"uname &",
+		"! uname",
+		"uname | cat",
+		"uname $(id)",
+		"uname `id`",
+		"uname $X",
+		"PATH=/tmp uname",
+		"uname; rm -rf /",
+		"(uname)",
+		"{ uname; }",
+		"for x in a; do uname; done",
+		"uname *",
+		"uname \\-a",
+		"'uname' -a",
+		"df /secret",
+		"df --output=source", strings.Repeat("uname;", 9), strings.Repeat(" ", 1024) + "uname",
+	} {
 		if tier1Eligible(command) {
 			t.Errorf("unsafe eligibility: %q", command)
 		}
@@ -46,25 +72,25 @@ func tier1TestServer(t *testing.T, content string, finish string) *httptest.Serv
 
 func TestTier1StrictResponses(t *testing.T) {
 	for _, tc := range []struct {
-		content, finish string
-		valid           bool
+		name, content, finish string
+		valid                 bool
 	}{
-		{`{"decision":"approve"}`, "stop", true},
-		{` { "decision" : "escalate" } `, "stop", true},
-		{`{"decision":"approve","decision":"escalate"}`, "stop", false},
-		{`{"decision":"approve","confidence":1}`, "stop", false},
-		{`{"decision":true}`, "stop", false},
-		{"\f{\"decision\":\"approve\"}", "stop", false},
-		{`{"decision":"approve"} {}`, "stop", false},
-		{"```json\n{\"decision\":\"approve\"}\n```", "stop", false},
-		{`{"decision":"approve"}`, "length", false},
-		{strings.Repeat("x", 17000), "stop", false},
+		{"approve", `{"decision":"approve"}`, "stop", true},
+		{"escalate", ` { "decision" : "escalate" } `, "stop", true},
+		{"duplicate", `{"decision":"approve","decision":"escalate"}`, "stop", false},
+		{"extra", `{"decision":"approve","confidence":1}`, "stop", false},
+		{"wrong_type", `{"decision":true}`, "stop", false},
+		{"form_feed", "\f{\"decision\":\"approve\"}", "stop", false},
+		{"two_objects", `{"decision":"approve"} {}`, "stop", false},
+		{"markdown", "```json\n{\"decision\":\"approve\"}\n```", "stop", false},
+		{"truncated", `{"decision":"approve"}`, "length", false},
+		{"oversized", strings.Repeat("x", 17000), "stop", false},
 	} {
-		t.Run(tc.content[:min(len(tc.content), 60)]+tc.finish, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			server := tier1TestServer(t, tc.content, tc.finish)
 			defer server.Close()
-			l := newTier1Approver(Tier1Config{Mode: "enforce", Endpoint: server.URL + "/v1", Model: "test"})
-			d := l.check(context.Background(), "uname -a")
+			approver := newTier1Approver(Tier1Config{Mode: "enforce", Endpoint: server.URL + "/v1", Model: "test"})
+			d := approver.check(context.Background(), "uname -a")
 			if (d.Reason == "model") != tc.valid {
 				t.Fatalf("unexpected decision: %+v", d)
 			}
@@ -88,7 +114,7 @@ func TestTier1Routing(t *testing.T) {
 		{"enforce", "escalate", "uname -a", true, true, 1},
 		{"enforce", "approve", "cat secret", false, false, 1},
 	} {
-		t.Run(tc.mode+tc.answer+tc.command, func(t *testing.T) {
+		t.Run(strings.Join([]string{tc.mode, tc.answer, tc.command}, "/"), func(t *testing.T) {
 			tier1 := tier1TestServer(t, `{"decision":"`+tc.answer+`"}`, "stop")
 			defer tier1.Close()
 			var calls atomic.Int32
@@ -106,7 +132,7 @@ func TestTier1Routing(t *testing.T) {
 			r := newApprovalReviewer(c)
 			_, safe, hit := r.check(context.Background(), "alice", "backend", tc.command)
 			if safe != tc.wantSafe || hit || calls.Load() != tc.wantCalls {
-				t.Fatalf("safe=%v hit=%v calls=%d", safe, hit, calls.Load())
+				t.Fatalf("got safe=%v hit=%v calls=%d, want %v false %d", safe, hit, calls.Load(), tc.wantSafe, tc.wantCalls)
 			}
 			if tc.mode == "enforce" && tc.wantCalls == 0 {
 				_, safe, hit = r.check(context.Background(), "alice", "backend", tc.command)
@@ -121,28 +147,28 @@ func TestTier1Routing(t *testing.T) {
 func TestTier1TimeoutBusyAndRedirect(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.Copy(io.Discard, r.Body); <-r.Context().Done() }))
 	defer server.Close()
-	l := newTier1Approver(Tier1Config{Mode: "enforce", Endpoint: server.URL + "/v1", Model: "test", TimeoutMS: 20, MaxConcurrent: 1})
-	l.slots <- struct{}{}
-	if d := l.check(context.Background(), "uname"); d.Reason != "busy" {
-		t.Fatalf("%+v", d)
+	approver := newTier1Approver(Tier1Config{Mode: "enforce", Endpoint: server.URL + "/v1", Model: "test", TimeoutMS: 20, MaxConcurrent: 1})
+	approver.slots <- struct{}{}
+	if d := approver.check(context.Background(), "uname"); d.Reason != "busy" {
+		t.Fatalf("got %+v, want busy", d)
 	}
-	<-l.slots
-	if d := l.check(context.Background(), "uname"); d.Reason != "timeout" || d.Decision != "escalate" {
-		t.Fatalf("%+v", d)
+	<-approver.slots
+	if d := approver.check(context.Background(), "uname"); d.Reason != "timeout" || d.Decision != "escalate" {
+		t.Fatalf("got %+v, want timeout and escalation", d)
 	}
 	redirected := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { t.Error("followed redirect") }))
 	defer redirected.Close()
 	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, redirected.URL, 307) }))
 	defer redirect.Close()
-	l.config.Endpoint = redirect.URL
-	if d := l.check(context.Background(), "uname"); d.Reason != "error" {
-		t.Fatalf("%+v", d)
+	approver.config.Endpoint = redirect.URL
+	if d := approver.check(context.Background(), "uname"); d.Reason != "error" {
+		t.Fatalf("got %+v, want redirect error", d)
 	}
 }
 
 func TestTier1Configuration(t *testing.T) {
 	for _, c := range []Tier1Config{
-		{Mode: "yes"}, {Mode: "enforce"}, {Mode: "shadow", Endpoint: "http://u:p@host/v1", Model: "x"},
+		{Scope: "unknown"}, {Mode: "off", Model: "missing endpoint"}, {Mode: "yes"}, {Mode: "enforce"}, {Mode: "shadow", Endpoint: "http://u:p@host/v1", Model: "x"},
 		{Mode: "shadow", Endpoint: "http://host/v1?key=secret", Model: "x"},
 		{Mode: "shadow", Endpoint: "file:///tmp/a", Model: "x"}, {TimeoutMS: -1}, {MaxConcurrent: 17},
 		{Mode: "shadow", Endpoint: "http://host/v1", Model: "x", TimeoutMS: 30000},
@@ -177,7 +203,10 @@ func TestTier1CheckPrecedenceAndProviderDiagnostics(t *testing.T) {
 	c.commandRules = commandRules{blacklist: []*regexp.Regexp{regexp.MustCompile(`^uname$`)}, whitelist: []*regexp.Regexp{regexp.MustCompile(`^free$`)}}
 	for _, command := range []string{"uname", "free", "bash -c uname"} {
 		var out bytes.Buffer
-		checkCommand(context.Background(), c, "alice", command, &out)
+		err := checkCommand(context.Background(), c, "alice", command, &out)
+		if (err == nil) != (command == "free") {
+			t.Fatalf("check %q: got %v, want allowed=%v", command, err, command == "free")
+		}
 	}
 	if tier1Calls.Load() != 0 || fullCalls.Load() != 0 {
 		t.Fatal("bypassed static/rule decisions")
@@ -289,13 +318,13 @@ func TestJuryPromptRouting(t *testing.T) {
 				t.Fatal(err)
 			}
 			c.Providers = []Provider{{Name: "full", Kind: "ollama", Model: "full", Endpoint: full.URL, Threshold: 30}}
-			c.Tier1 = Tier1Config{Mode: "enforce", Members: []Tier1Member{{tier1.URL, "first"}, {tier1.URL, "second"}}}
+			c.Tier1 = Tier1Config{Mode: "enforce", Scope: "all", Members: []Tier1Member{{Endpoint: tier1.URL, Model: "first"}, {Endpoint: tier1.URL, Model: "second"}}}
 			c, err = validateConfig(c)
 			if err != nil {
 				t.Fatal(err)
 			}
 			_, safe, _ := newApprovalReviewer(c).check(context.Background(), "alice", "alice", command)
-			if !safe || tier1Calls.Load() != 2 || fullCalls.Load() != tc.wantFull {
+			if !safe || tier1Calls.Load() < 1 || tier1Calls.Load() > 2 || (tc.wantFull == 0 && tier1Calls.Load() != 2) || fullCalls.Load() != tc.wantFull {
 				t.Fatalf("safe=%v tier1=%d full=%d", safe, tier1Calls.Load(), fullCalls.Load())
 			}
 		})
@@ -326,23 +355,107 @@ func TestMalformedJuryConfiguration(t *testing.T) {
 }
 
 func TestShadowStartsTier2WhileTier1IsPending(t *testing.T) {
-	tier2Started := make(chan struct{})
+	started := make(chan struct{})
+	cancelled := make(chan struct{})
 	tier1 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-tier2Started:
-			io.WriteString(w, `{"choices":[{"finish_reason":"stop","message":{"content":"{\"decision\":\"approve\"}"}}]}`)
-		case <-r.Context().Done():
-		}
+		io.Copy(io.Discard, r.Body)
+		close(started)
+		<-r.Context().Done()
+		close(cancelled)
 	}))
 	defer tier1.Close()
 	tier2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		close(tier2Started)
+		select {
+		case <-started:
+		case <-r.Context().Done():
+			return
+		}
 		json.NewEncoder(w).Encode(map[string]any{"done": true, "message": map[string]string{"content": safeJSON}})
 	}))
 	defer tier2.Close()
 	c := Config{ReviewSeconds: 3, Tier1: Tier1Config{Mode: "shadow", Endpoint: tier1.URL, Model: "small", TimeoutMS: 1000}, Providers: []Provider{{Name: "full", Kind: "ollama", Endpoint: tier2.URL, Model: "full", Threshold: 30}}}
-	results, safe, _ := newApprovalReviewer(c).check(context.Background(), "alice", "alice", "uname")
-	if !safe || len(results) != 2 || results[1].Tier1 == nil || results[1].Tier1.Decision != "approve" {
-		t.Fatalf("shadow and full review must both complete: %+v", results)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	results, safe, _ := newApprovalReviewer(c).check(ctx, "alice", "alice", "uname")
+	if !safe || len(results) != 2 || results[1].Tier1 == nil || results[1].Tier1.Reason != "superseded" {
+		t.Fatalf("tier2 must approve before shadow timeout: %+v", results)
+	}
+	select {
+	case <-cancelled:
+	case <-time.After(time.Second):
+		t.Fatal("unfinished shadow request was not cancelled")
+	}
+}
+
+func TestTier1ScopeAndByteLimit(t *testing.T) {
+	server := tier1TestServer(t, `{"decision":"approve"}`, "stop")
+	defer server.Close()
+	for _, members := range []bool{false, true} {
+		cfg := Tier1Config{Mode: "enforce", Endpoint: server.URL + "/v1", Model: "small"}
+		if members {
+			cfg.Members = cfg.members()
+			cfg.Endpoint = ""
+			cfg.Model = ""
+		}
+		for _, tc := range []struct{ scope, command, want string }{
+			{"", "echo ok", "ineligible"},
+			{"diagnostics", "uname", "model"},
+			{"all", "echo " + strings.Repeat("x", maxTier1CommandBytes-5), "model"},
+			{"all", "echo " + strings.Repeat("x", maxTier1CommandBytes-4), "ineligible"},
+			{"all", string([]byte{0xff}), "ineligible"},
+		} {
+			cfg.Scope = tc.scope
+			got := newTier1Approver(cfg).check(context.Background(), tc.command)
+			if got.Reason != tc.want {
+				t.Errorf("members=%t scope=%q bytes=%d: got %s, want %s", members, tc.scope, len(tc.command), got.Reason, tc.want)
+			}
+		}
+	}
+}
+
+func TestTier1EndpointValidation(t *testing.T) {
+	for _, tc := range []struct {
+		endpoint string
+		ok       bool
+	}{
+		{"http://127.0.0.1:8000/v1", true}, {"http://[::1]/v1", true}, {"http://localhost/v1", true}, {"https://model.example/v1", true},
+		{"http://model.example/v1", false}, {"http://localhost.example/v1", false}, {"http://192.0.2.1/v1", false}, {"https://user@model.example/v1", false},
+	} {
+		for _, mode := range []string{"off", "enforce"} {
+			c := Tier1Config{Mode: mode, Endpoint: tc.endpoint, Model: "small"}
+			if err := validateTier1(&c, 30); (err == nil) != tc.ok {
+				t.Errorf("mode=%s endpoint=%s: got %v, want valid=%t", mode, tc.endpoint, err, tc.ok)
+			}
+		}
+	}
+}
+
+func TestTier1DissentCancelsPendingVote(t *testing.T) {
+	started := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		close(started)
+		<-r.Context().Done()
+	}))
+	defer slow.Close()
+	dissent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-started:
+		case <-r.Context().Done():
+			return
+		}
+		io.WriteString(w, `{"choices":[{"finish_reason":"stop","message":{"content":"{\"decision\":\"escalate\"}"}}]}`)
+	}))
+	defer dissent.Close()
+	cfg := Tier1Config{Mode: "enforce", Members: []Tier1Member{{Endpoint: slow.URL, Model: "slow"}, {Endpoint: dissent.URL, Model: "other"}}}
+	a := newTier1Approver(cfg)
+	got := a.check(context.Background(), "uname")
+	if got.Reason != "model" || got.Decision != "escalate" {
+		t.Fatalf("got %+v, want escalation on dissent before timeout", got)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if got := a.check(ctx, "uname"); got.Reason != "error" {
+		t.Errorf("cancelled parent: got %s, want error", got.Reason)
 	}
 }
