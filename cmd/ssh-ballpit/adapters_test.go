@@ -16,9 +16,10 @@ func TestProviderAdapters(t *testing.T) {
 	// Substitute the trusted test server's transport only for these sequential tests.
 	old := http.DefaultTransport
 	defer func() { http.DefaultTransport = old }()
-	for _, kind := range []string{"openai", "anthropic", "deepseek", "gemini"} {
+	for _, kind := range []string{"openai", "anthropic", "deepseek", "gemini", "ollama"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Setenv("TEST_API_KEY", "test-credential")
+			const customPrompt = "trusted test prompt: {{.Default}}"
 			s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				var input map[string]any
 				if json.NewDecoder(r.Body).Decode(&input) != nil {
@@ -49,17 +50,33 @@ func TestProviderAdapters(t *testing.T) {
 						t.Error("bad Gemini request")
 					}
 					body = map[string]any{"candidates": []any{map[string]any{"finishReason": "STOP", "content": map[string]any{"parts": []any{map[string]string{"text": safeJSON}}}}}}
+				case "ollama":
+					if r.URL.Path != "/api/chat" || r.Header.Get("Authorization") != "" || input["format"] == nil {
+						t.Error("bad Ollama request")
+					}
+					body = map[string]any{"done": true, "done_reason": "stop", "message": map[string]string{"content": safeJSON}}
 				}
+				var systemPrompt string
 				var payloadText string
 				switch kind {
 				case "openai":
 					payloadText = input["input"].(string)
+					systemPrompt = input["instructions"].(string)
 				case "anthropic":
 					payloadText = input["messages"].([]any)[0].(map[string]any)["content"].(string)
+					systemPrompt = input["system"].(string)
 				case "deepseek":
 					payloadText = input["messages"].([]any)[1].(map[string]any)["content"].(string)
+					systemPrompt = input["messages"].([]any)[0].(map[string]any)["content"].(string)
 				case "gemini":
 					payloadText = input["contents"].([]any)[0].(map[string]any)["parts"].([]any)[0].(map[string]any)["text"].(string)
+					systemPrompt = input["systemInstruction"].(map[string]any)["parts"].([]any)[0].(map[string]any)["text"].(string)
+				case "ollama":
+					payloadText = input["messages"].([]any)[1].(map[string]any)["content"].(string)
+					systemPrompt = input["messages"].([]any)[0].(map[string]any)["content"].(string)
+				}
+				if systemPrompt != strings.ReplaceAll(customPrompt, "{{.Default}}", instructions) {
+					t.Error("configured prompt missing or altered")
 				}
 				var payload reviewPayload
 				if err := json.Unmarshal([]byte(payloadText), &payload); err != nil || !reflect.DeepEqual(payload.RecentHistory, sampleHistory()) || payload.Command != "pwd" {
@@ -69,7 +86,16 @@ func TestProviderAdapters(t *testing.T) {
 			}))
 			defer s.Close()
 			http.DefaultTransport = s.Client().Transport
-			v, e := askWithHistory(context.Background(), Provider{Kind: kind, Endpoint: s.URL, KeyEnv: "TEST_API_KEY", Model: "test"}, "alice", "pwd", sampleHistory())
+			config, err := decodeServerYAML([]byte("prompt_templates:\n  tier2: '"+customPrompt+"'\n"), "server.yaml")
+			if err != nil {
+				t.Fatal(err)
+			}
+			config.Providers = []Provider{{Name: "test", Kind: kind, Endpoint: s.URL, KeyEnv: "TEST_API_KEY", Model: "test", Threshold: 30}}
+			config, err = validateConfig(config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			v, e := askWithHistory(context.Background(), config.Providers[0], "alice", "pwd", sampleHistory())
 			if e != nil || *v.Score != 0 {
 				t.Fatalf("verdict %v error %v", v, e)
 			}

@@ -232,7 +232,7 @@ func askCodexWithHistory(ctx context.Context, provider Provider, user, command s
 		"ephemeral":               true,
 		"approvalPolicy":          "never",
 		"sandbox":                 "read-only",
-		"baseInstructions":        instructions,
+		"baseInstructions":        provider.prompt(),
 		"developerInstructions":   "Return the verdict only. Do not call tools.",
 		"environments":            []any{},
 		"dynamicTools":            []any{},

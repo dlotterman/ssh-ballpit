@@ -10,7 +10,7 @@ import (
 // providers can contain inline credentials and may gain new secret fields.
 func logStartupConfig(config Config) {
 	slog.Info("startup command rules configuration", "whitelist_patterns", len(config.commandRules.whitelist),
-		"blacklist_patterns", len(config.commandRules.blacklist), "precedence", "static_policy,blacklist,whitelist,approval_cache,reviewers")
+		"blacklist_patterns", len(config.commandRules.blacklist), "precedence", "static_policy,blacklist,whitelist,approval_cache,tier1,tier2")
 	slog.Info("startup configuration",
 		"listen", config.Listen, "backend", config.Backend,
 		"host_key", config.HostKey, "authorized_keys", config.AuthorizedKeys,
@@ -18,7 +18,12 @@ func logStartupConfig(config Config) {
 		"providers_dir", config.ProvidersDir, "provider_count", len(config.Providers),
 		"review_seconds", config.ReviewSeconds, "session_seconds", config.SessionSeconds,
 		"accept_all_keys", config.AcceptAllKeys, "metrics_listen", config.MetricsListen, "log_commands", config.LogCommands, "verbose_review_logs", config.VerboseReviewLogs,
-		"max_connections", config.MaxConnections, "require_all_reviewers", true)
+		"max_connections", config.MaxConnections, "require_all_reviewers_on_escalation", true, "tier1_mode", config.Tier1.Mode,
+		"tier1_prompt_override", config.PromptTemplates.Tier1 != nil,
+		"tier2_prompt_override", config.PromptTemplates.Tier2 != nil)
+	for _, member := range config.Tier1.members() {
+		slog.Info("startup tier1 member configuration", "model", member.Model, "endpoint_origin", endpointOrigin(member.Endpoint))
+	}
 	slog.Info("startup approval cache configuration", "max_entries", config.ApprovalCacheEntries,
 		"enabled", config.ApprovalCacheEntries >= 0, "storage", "memory", "cleared_on_restart", true)
 	slog.Info("startup review history configuration", "approved_limit", recentHistoryLimit, "rejected_limit", recentHistoryLimit, "scope", "frontend_backend_user", "storage", "memory")

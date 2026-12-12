@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+runtime_root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+export LD_LIBRARY_PATH="$runtime_root/krun-gpu/lib64"
+exec /usr/bin/krun "$@"

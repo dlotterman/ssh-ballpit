@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"time"
 )
 
@@ -22,6 +24,25 @@ const instructions = "You are a security reviewer of SSH commands. " +
 	"Never omit a field. " +
 	"Do not wrap the JSON in Markdown or code fences. " +
 	"Uncertainty increases danger."
+
+// Only trusted, built-in instructions can be substituted into a system prompt.
+func renderPrompt(custom *string, fallback string) (string, error) {
+	if custom == nil {
+		return fallback, nil
+	}
+	remainder := strings.ReplaceAll(*custom, "{{.Default}}", "")
+	if strings.TrimSpace(*custom) == "" || strings.Contains(remainder, "{{") {
+		return "", errors.New("expected nonempty text with optional {{.Default}}")
+	}
+	return strings.ReplaceAll(*custom, "{{.Default}}", fallback), nil
+}
+
+func (p Provider) prompt() string {
+	if p.systemPrompt != "" {
+		return p.systemPrompt
+	}
+	return instructions
+}
 
 func review(ctx context.Context, config Config, user, command string) ([]Result, bool) {
 	return reviewWithHistory(ctx, config, user, command, recentHistory{})

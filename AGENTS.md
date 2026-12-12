@@ -16,7 +16,8 @@ are relative to that directory. Keep the repository root free of application sou
 - `connection_errors.go`: bounded connection error categories for logs/metrics.
 - `command_rules.go`: optional whitelist/blacklist YAML and regex matching.
 - `cache.go`, `history.go`: approval cache and per-user decision history.
-- `review.go`: concurrent reviews and unanimous approval.
+- `review.go`: concurrent full reviews and unanimous approval.
+- `tier1.go`: optional bounded tier1 approval and escalation.
 - `provider_http.go`, `subscription.go`: HTTP adapters and isolated Codex reviews.
 - `verdict.go`: strict verdict parsing and provider result types.
 - `examples/` (repository root): starter configs, legacy JSON example and the
@@ -45,7 +46,9 @@ preserving the intended networking, file permissions and user mappings.
 
 - Keep static policy before command rules; blacklist wins over whitelist and cache.
   Whitelist bypass is restricted to one simple command. Unmatched commands require
-  every configured reviewer to approve; failures and invalid responses deny.
+  every configured tier2 reviewer to approve unless the explicitly enabled tier1 jury approves an eligible command. Tier1 errors escalate; tier2
+  failures and invalid responses deny. Tier1 approvals are never cached or
+  collected as whitelist suggestions.
 - Keep SSH and CLI `check` decisions consistent. `providers-test` must always call
   providers, even when command rules would match its diagnostic command.
 - Preserve client/backend identity separation, backend host-key verification,

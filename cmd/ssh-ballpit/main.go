@@ -258,7 +258,18 @@ func checkCommand(ctx context.Context, config Config, user, command string, outp
 		response := checkOutput{Safe: safe, Source: source, Reviewers: []Result{}}
 		return errors.Join(decisionErr, writeCheckOutput(output, response))
 	}
-	return reviewCommand(ctx, config, mapping.BackendUser, command, output)
+	results, safe, _ := newApprovalReviewer(config).check(ctx, user, mapping.BackendUser, command)
+	source = ""
+	if isTier1Approval(results, safe) {
+		source = "tier1"
+	}
+	if err := writeCheckOutput(output, checkOutput{Safe: safe, Source: source, Reviewers: results}); err != nil {
+		return err
+	}
+	if !safe {
+		return errors.New("review denied")
+	}
+	return nil
 }
 
 func reviewCommand(ctx context.Context, config Config, backendUser, command string, output io.Writer) error {

@@ -14,7 +14,9 @@ import (
 )
 
 type daemonMetrics struct {
-	registry *prometheus.Registry
+	registry       *prometheus.Registry
+	tier1Decisions *prometheus.CounterVec
+	tier1Duration  prometheus.Histogram
 
 	connections          prometheus.Counter
 	connectionRejections prometheus.Counter
@@ -50,6 +52,8 @@ func newDaemonMetrics(config Config) *daemonMetrics {
 	}
 	m := &daemonMetrics{
 		registry:             registry,
+		tier1Decisions:       vector("tier1_decisions_total", "Tier1 decisions and tier2 comparison; skipped means tier1 enforcement.", "mode", "decision", "reason", "tier2_outcome"),
+		tier1Duration:        factory.NewHistogram(prometheus.HistogramOpts{Namespace: "ssh_ballpit", Name: "tier1_duration_seconds", Help: "Tier1 eligibility and inference latency.", Buckets: []float64{.01, .1, .5, 1, 2, 5, 10, 30}}),
 		connections:          counter("connections_total", "Accepted TCP connections, including those rejected at capacity."),
 		connectionRejections: counter("connection_limit_rejections_total", "TCP connections rejected at the configured connection limit."),
 		handshakeFailures:    counter("handshake_failures_total", "SSH handshakes that failed outside daemon shutdown."),

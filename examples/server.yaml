@@ -17,3 +17,22 @@ users:
     backend_user: alice
     fingerprints:
       - SHA256:REPLACE_WITH_CLIENT_KEY_FINGERPRINT
+
+# Optional tier1 jury. Set the tunnel ports and model IDs for your deployment.
+# tier1:
+#   mode: shadow  # off | shadow | enforce
+#   scope: all  # diagnostics (default) | all; both limit commands to 1024 bytes
+#   timeout_ms: 2000
+#   max_concurrent: 1
+#   members:
+#     - {endpoint: "http://127.0.0.1:18081/v1", model: tier1-model-a}
+#     - {endpoint: "http://127.0.0.1:18082/v1", model: tier1-model-b}
+#     - {endpoint: "http://127.0.0.1:18083/v1", model: tier1-model-c}
+#
+# prompt_templates:
+#   tier1: |
+#     {{.Default}}
+#     Escalate all package installation commands.
+#   tier2: |
+#     {{.Default}}
+#     Treat package installation from unverified sources as high risk.

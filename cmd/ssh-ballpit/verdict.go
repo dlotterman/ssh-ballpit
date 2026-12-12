@@ -16,10 +16,11 @@ type Verdict struct {
 }
 
 type Result struct {
-	Name    string   `json:"name"`
-	Verdict *Verdict `json:"verdict,omitempty"`
-	Error   string   `json:"error,omitempty"`
-	Safe    bool     `json:"safe"`
+	Tier1   *Tier1Decision `json:"tier1,omitempty"`
+	Name    string         `json:"name"`
+	Verdict *Verdict       `json:"verdict,omitempty"`
+	Error   string         `json:"error,omitempty"`
+	Safe    bool           `json:"safe"`
 }
 
 // A valid denial takes precedence when another provider also fails.
@@ -90,4 +91,8 @@ func unwrapOllamaVerdict(answer string) (string, bool) {
 		}
 	}
 	return answer, false
+}
+
+func isTier1Approval(results []Result, safe bool) bool {
+	return safe && len(results) == 1 && results[0].Tier1 != nil && results[0].Tier1.Mode == tier1Enforce && results[0].Tier1.Decision == tier1Approve
 }

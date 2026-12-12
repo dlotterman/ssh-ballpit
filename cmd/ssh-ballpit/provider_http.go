@@ -41,7 +41,7 @@ func askWithDiagnostics(ctx context.Context, provider Provider, user, command st
 	}
 	payload := marshalReviewPayload(user, command, history)
 	messages := []any{
-		map[string]string{"role": "system", "content": instructions},
+		map[string]string{"role": "system", "content": provider.prompt()},
 		map[string]string{"role": "user", "content": string(payload)},
 	}
 	endpoint := strings.TrimRight(provider.Endpoint, "/")
@@ -79,7 +79,7 @@ func askWithDiagnostics(ctx context.Context, provider Provider, user, command st
 		endpoint += "/responses"
 		body = map[string]any{
 			"model":        provider.Model,
-			"instructions": instructions,
+			"instructions": provider.prompt(),
 			"input":        string(payload),
 			"store":        false,
 			"text":         map[string]any{"format": map[string]string{"type": "json_object"}},
@@ -91,7 +91,7 @@ func askWithDiagnostics(ctx context.Context, provider Provider, user, command st
 		headers["anthropic-version"] = "2023-06-01"
 		body = map[string]any{
 			"model":      provider.Model,
-			"system":     instructions,
+			"system":     provider.prompt(),
 			"messages":   messages[1:],
 			"max_tokens": 1024,
 		}
@@ -101,7 +101,7 @@ func askWithDiagnostics(ctx context.Context, provider Provider, user, command st
 		delete(headers, "Authorization")
 		body = map[string]any{
 			"systemInstruction": map[string]any{
-				"parts": []any{map[string]string{"text": instructions}},
+				"parts": []any{map[string]string{"text": provider.prompt()}},
 			},
 			"contents": []any{map[string]any{
 				"role":  "user",

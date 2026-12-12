@@ -31,7 +31,10 @@ flowchart TD
     whitelist -->|Yes| local["Record whitelist approval in history"]
     whitelist -->|No| cache{"Exact approval-cache hit?"}
     cache -->|Yes| cached["Record approval from cache"]
-    cache -->|No or disabled| history["Snapshot recent approved and rejected commands"]
+    cache -->|No or disabled| small{"Tier1 jury unanimously approves in enforce mode?"}
+    small -->|Yes| smallApproved["Record tier1 approval; do not cache"]
+    smallApproved --> backend
+    small -->|Off, shadow, ineligible, escalate, busy, error| history["Snapshot recent approved and rejected commands"]
     history --> review["Ask every configured reviewer concurrently"]
     review --> verdict{"Every reviewer returns a valid safe verdict?"}
     verdict -->|No| reject
@@ -134,6 +137,15 @@ The default capacity is 10,000 entries, with least-recently-used eviction.
 and does not account for changed files, URL contents, or other external state.
 Changing recent history does not invalidate a cached decision.
 
+## Optional tier1 approval before full review
+
+After a cache miss, [tier1 approval](tier1.md) asks each configured jury member about the command. Enforce mode skips full review only for unanimous approval received
+before the deadline. Shadow mode runs both tiers concurrently and cancels a pending shadow vote when tier2 finishes. Tier1 errors,
+invalid responses, overload, and timeouts escalate. The tier1 and tier2
+reviews share the total review deadline. Provider diagnostics bypass this tier.
+Tier1 approvals use history source `tier1`, never enter the full-review
+cache, and are not collected as whitelist suggestions.
+
 ## 7. Review a cache miss with every provider
 
 The daemon takes a snapshot of the last five approved and last five rejected
@@ -160,7 +172,7 @@ removed before the same strict validation. Arbitrary prose is not extracted.
 Gemini 503 errors can be retried twice within the existing deadline. Other HTTP
 errors and malformed verdicts are not automatically retried.
 
-Every configured provider must approve. A timeout, transport error, invalid
+Every configured full provider must approve when full review is reached. A timeout, transport error, invalid
 response, offensive verdict, or score at/above threshold denies the command.
 SSH returns exit status **126** in both cases. A valid denying verdict produces
 `denied: a reviewer denied the command`, including when another reviewer failed.
