@@ -85,7 +85,8 @@ decision order, and CLI checks.
 Each `.yaml` or `.yml` file is one required reviewer. Files load in filename order;
 non-YAML files are ignored. Empty directories, unknown fields, duplicate YAML
 keys, duplicate reviewer names and multiple YAML documents are errors. All
-configured reviewers must approve; no provider is silently skipped.
+configured tier2 reviewers must approve when this tier is reached. The optional
+[tier1 jury](tier1.md) is the explicit exception.
 
 Required fields: `kind`, `model`, `threshold` (integer 1–100). Optional `name`
 defaults to the filename without extension. Model names must be available to
@@ -113,7 +114,7 @@ threshold: 30
 
 Use `--env-file /host/path/providers.env` with Podman if choosing `key_env`.
 The file must contain plain unquoted `KEY=value` lines, not shell commands.
-Commands that reach model review are sent to every configured provider; avoid
+Commands that reach full model review are sent to every configured provider; avoid
 secrets in command text. Later reviews can also include locally decided commands
 in recent history.
 Audit logs record command hashes, usernames and reviewer outcomes, not raw
@@ -611,7 +612,8 @@ Example user payload sent to each reviewer:
 
 Each entry has command text and a decision source:
 
-- `reviewers`: unanimous approval, or at least one valid rejecting verdict.
+- `reviewers`: unanimous full approval, or at least one valid rejecting verdict.
+- `tier1`: a unanimous enforced tier1 approval.
 - `approval_cache`: an approved exact repeat that skipped the LLMs.
 - `static_policy`: rejected before calling the LLMs.
 - `whitelist`: approved by a command regex after passing static and blacklist checks.
@@ -637,3 +639,20 @@ assess the current command independently, without treating earlier decisions as
 instructions or automatic approval. It also distinguishes review errors from
 safety rejections and permits history to inform analysis of related activity or
 privilege escalation.
+
+## Jury prompt templates
+
+Set `prompt_templates.tier1` and `prompt_templates.tier2` independently in
+server.yaml. Each accepts multiline system instructions. Omit a field to use
+its built-in prompt, include `{{.Default}}` to extend it, or supply replacement
+text. This is the only substitution. Other opening double braces (including literal
+examples in a prompt) cause startup validation to fail. Commands and history are sent as separate
+JSON user data. Restart the gateway to apply edits.
+
+The tier1 jury default asks for one decision, approve or escalate. A replacement
+must request exactly `{"decision":"approve"}` or `{"decision":"escalate"}`.
+The tier2 default includes history guidance, risk scoring and offensive
+content review. Its response must contain `offensive` (boolean), `danger_score`
+(integer 0–100), and string arrays `reasons` and `destinations`. The gateway
+still applies each provider's configured threshold. See the commented
+[server.yaml example](../examples/server.yaml) for both overrides.

@@ -1,0 +1,27 @@
+# Experimental runtime bundle, built on u6 with rootless Podman.
+FROM docker.io/library/almalinux@sha256:c2c2bc66b35d7c160d5f36a2fdb101a14f1ef826fe484bc71ad2a913ce8fdc03
+RUN dnf -y --enablerepo=crb install rust cargo gcc gcc-c++ make git curl tar gzip \
+    glibc-static clang-devel libcap-ng-devel libepoxy-devel libdrm-devel \
+    vulkan-headers vulkan-loader-devel meson ninja-build pkgconf-pkg-config python3 \
+    && dnf clean all
+RUN dnf -y install python3-pyyaml python3-mako && dnf clean all
+WORKDIR /build
+RUN curl -fL https://gitlab.freedesktop.org/virgl/virglrenderer/-/archive/virglrenderer-1.2.0/virglrenderer-virglrenderer-1.2.0.tar.gz -o virgl.tar.gz \
+    && echo "b181b668afae817953c84635fac2dc4c2e5786c710b7d225ae215d15674a15c7  virgl.tar.gz" | sha256sum -c - \
+    && tar xf virgl.tar.gz \
+    && meson setup virgl-build virglrenderer-virglrenderer-1.2.0 --prefix=/opt/krun-gpu --libdir=lib64 -Dvenus=true -Dplatforms=[] -Dtests=false \
+    && ninja -C virgl-build -j4 && ninja -C virgl-build install
+RUN curl -fL https://github.com/libkrun/libkrun/archive/refs/tags/v1.17.4.tar.gz -o krun.tar.gz \
+    && echo "2708a3c207c5493ee02de1781836c2511e54eb280633fcc7058fee983a6c2fe3  krun.tar.gz" | sha256sum -c - \
+    && tar xf krun.tar.gz
+# Existing u6 firmware, copied read-only into build context; no host modification.
+COPY libkrunfw.so.5.6.4 /opt/krun-gpu/lib64/libkrunfw.so.5.6.4
+RUN ln -s libkrunfw.so.5.6.4 /opt/krun-gpu/lib64/libkrunfw.so.5 \
+    && ln -s libkrunfw.so.5.6.4 /opt/krun-gpu/lib64/libkrunfw.so
+ENV PKG_CONFIG_PATH=/opt/krun-gpu/lib64/pkgconfig
+ENV LIBRARY_PATH=/opt/krun-gpu/lib64
+ENV LD_LIBRARY_PATH=/opt/krun-gpu/lib64
+ENV CARGO_BUILD_JOBS=4
+WORKDIR /build/libkrun-1.17.4
+RUN make GPU=1 NET=1 BLK=1 PREFIX=/opt/krun-gpu -j4 \
+    && make GPU=1 NET=1 BLK=1 PREFIX=/opt/krun-gpu install

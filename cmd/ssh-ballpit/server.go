@@ -201,9 +201,16 @@ func handleSession(ctx context.Context, config Config, user, backendUser string,
 			var hit bool
 			results, safe, hit = reviewer.check(ctx, user, backendUser, payload.Command)
 			logger.Info("approval cache", "hit", hit, "safe", safe)
+			if len(results) == 1 && results[0].Tier1 != nil && safe {
+				source = "tier1"
+			}
 			// Model reasons and provider response bodies stay out of logs.
 			for _, r := range results {
-				logger.Info("review", "reviewer", r.Name, "safe", r.Safe, "error", r.Error)
+				if r.Tier1 != nil {
+					logger.Info("tier1 approval", "mode", r.Tier1.Mode, "decision", r.Tier1.Decision, "reason", r.Tier1.Reason, "duration_ms", r.Tier1.DurationMS)
+				} else {
+					logger.Info("review", "reviewer", r.Name, "safe", r.Safe, "error", r.Error)
+				}
 			}
 		}
 		if !safe {

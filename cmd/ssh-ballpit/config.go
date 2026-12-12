@@ -16,11 +16,12 @@ import (
 // Provider describes one required reviewer and its credential source.
 // Never log the whole struct: APIKey can contain an inline secret.
 type Provider struct {
-	Name      string `json:"name" yaml:"name"`
-	Kind      string `json:"kind" yaml:"kind"`
-	Model     string `json:"model" yaml:"model"`
-	Endpoint  string `json:"endpoint" yaml:"endpoint"`
-	Threshold int    `json:"threshold" yaml:"threshold"`
+	systemPrompt string
+	Name         string `json:"name" yaml:"name"`
+	Kind         string `json:"kind" yaml:"kind"`
+	Model        string `json:"model" yaml:"model"`
+	Endpoint     string `json:"endpoint" yaml:"endpoint"`
+	Threshold    int    `json:"threshold" yaml:"threshold"`
 
 	APIKey  string `json:"-" yaml:"api_key,omitempty"`
 	KeyFile string `json:"-" yaml:"key_file,omitempty"`
@@ -50,12 +51,17 @@ type Config struct {
 	AcceptAllKeys  bool            `json:"accept_all_keys" yaml:"accept_all_keys"`
 
 	// Review settings and resource limits.
-	ProvidersDir         string     `json:"providers_dir,omitempty" yaml:"providers_dir,omitempty"`
-	Providers            []Provider `json:"providers" yaml:"-"`
-	ReviewSeconds        int        `json:"review_seconds" yaml:"review_seconds"`
-	SessionSeconds       int        `json:"session_seconds" yaml:"session_seconds"`
-	MaxConnections       int        `json:"max_connections" yaml:"max_connections"`
-	ApprovalCacheEntries int        `json:"approval_cache_entries" yaml:"approval_cache_entries"`
+	PromptTemplates struct {
+		Tier1 *string `json:"tier1,omitempty" yaml:"tier1,omitempty"`
+		Tier2 *string `json:"tier2,omitempty" yaml:"tier2,omitempty"`
+	} `json:"prompt_templates,omitempty" yaml:"prompt_templates,omitempty"`
+	Tier1                Tier1Config `json:"tier1,omitempty" yaml:"tier1,omitempty"`
+	ProvidersDir         string      `json:"providers_dir,omitempty" yaml:"providers_dir,omitempty"`
+	Providers            []Provider  `json:"providers" yaml:"-"`
+	ReviewSeconds        int         `json:"review_seconds" yaml:"review_seconds"`
+	SessionSeconds       int         `json:"session_seconds" yaml:"session_seconds"`
+	MaxConnections       int         `json:"max_connections" yaml:"max_connections"`
+	ApprovalCacheEntries int         `json:"approval_cache_entries" yaml:"approval_cache_entries"`
 
 	// Optional observability; raw commands are private by default.
 	VerboseReviewLogs bool   `json:"verbose_review_logs" yaml:"verbose_review_logs"`
@@ -202,6 +208,21 @@ func validateConfig(config Config) (Config, error) {
 	}
 	if config.MaxConnections <= 0 {
 		config.MaxConnections = 32
+	}
+	tier1, err := renderPrompt(config.PromptTemplates.Tier1, config.Tier1.defaultPrompt())
+	if err != nil {
+		return config, fmt.Errorf("prompt_templates.tier1: %w", err)
+	}
+	config.Tier1.systemPrompt = tier1
+	tier2, err := renderPrompt(config.PromptTemplates.Tier2, instructions)
+	if err != nil {
+		return config, fmt.Errorf("prompt_templates.tier2: %w", err)
+	}
+	for i := range config.Providers {
+		config.Providers[i].systemPrompt = tier2
+	}
+	if err := validateTier1(&config.Tier1, config.ReviewSeconds); err != nil {
+		return config, err
 	}
 	return config, nil
 }

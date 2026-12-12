@@ -44,13 +44,19 @@ something.
 ```mermaid
 flowchart LR
     agent["Agent"] -->|SSH command| gateway["ssh-ballpit<br/>Authenticate and check command rules"]
-    gateway <-->|Review when needed| reviewers["Configured LLM reviewers"]
+    gateway <-->|Optional bounded tier1 review| local["Tier1 jury"]
+    gateway <-->|Escalation or tier1 disabled| reviewers["Configured tier2 reviewers"]
     gateway -->|Approved| sshd["Local sshd<br/>Execute as mapped user"]
     gateway -->|Denied| reject["Reject command"]
 ```
 
 The [connection flow](docs/connection-flow.md) describes authentication, command
 decisions, execution and exit statuses in detail.
+
+The optional [tier1 jury](docs/tier1.md) reviews commands first. In enforce
+mode, unanimous approval skips tier2. Tier1 defaults off. Shadow mode records
+the tier1 decision and lets tier2 decide. A reproducible rootless
+Podman/krun model setup and measured u6 results are included in that guide.
 
 ### Production
 

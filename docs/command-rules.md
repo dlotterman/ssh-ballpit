@@ -118,7 +118,8 @@ The decision order is:
 1. Existing static shell policy. No rule can override a static rejection.
 2. Blacklist. A match denies with exit 126, even if also whitelisted or cached.
 3. Whitelist. A match on one eligible simple command skips the cache and LLMs.
-4. Exact approval cache, followed by unanimous model review on a miss.
+4. Exact full-approval cache, followed by the optional [tier1 jury](tier1.md) on a miss.
+5. Unanimous full model review unless an enforced tier1 approval applies.
 
 Whitelist matching uses the original command text. To keep wildcard suffixes from
 approving additional shell operations, bypass requires one foreground simple
