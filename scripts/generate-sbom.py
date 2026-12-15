@@ -33,6 +33,10 @@ def cell(value):
     return str(value).replace("|", "&#124;").replace("\n", " ")
 
 
+def table_row(*cells):
+    return "| " + " | ".join(map(cell, cells)) + " |"
+
+
 def licenses(artifact):
     return sorted(
         {
@@ -44,7 +48,7 @@ def licenses(artifact):
 
 
 def voice_inventory(archive_path):
-    """Read the supplementary Codex source manifest from the image."""
+    """Read the Codex voice source manifest without executing the image."""
     found = {}
     with tarfile.open(archive_path) as archive:
         index = json.load(archive.extractfile("index.json"))
@@ -89,31 +93,8 @@ def voice_inventory(archive_path):
         "gst-plugins-base": "LGPL-2.1; licenses/LGPL-2.1.txt and NOTICE.md",
         "gst-plugins-good": "LGPL-2.1; licenses/LGPL-2.1.txt and NOTICE.md",
     }
-    rows = [
-        "## Supplementary Codex native-library inventory",
-        "",
-        "Codex ships native voice libraries even though ssh-ballpit does "
-        "not use voice. "
-        "These are easy to miss in package-manager scans. The following "
-        "versions and source "
-        "hashes come from the image's `codex-resources/voice/"
-        "sources.json`; license labels "
-        "were checked against its accompanying `NOTICE.md` and `licenses/` "
-        "files. LGPL version "
-        "labels identify the supplied license texts; consult upstream "
-        "files for any later-version options.",
-        "",
-        "Meson and Ninja entries in that manifest are upstream build "
-        "inputs, not bundled runtime "
-        "libraries, and are excluded from this supplementary runtime "
-        "table. GVDB is included "
-        "with GLib under LGPL; sljit is included with PCRE2 under "
-        "BSD-2-Clause.",
-        "",
-        "| Component | Version / revision | License evidence | Source "
-        "archive SHA256 |",
-        "| --- | --- | --- | --- |",
-    ]
+    intro = Path(__file__).with_name("sbom-voice.md.in")
+    rows = intro.read_text().splitlines()
     for path, metadata in sorted(found.items()):
         for source in metadata["sources"]:
             if source["role"] != "native-library":
@@ -122,37 +103,19 @@ def voice_inventory(archive_path):
                 raise SystemExit(
                     f"Review new Codex native component: {source['name']}"
                 )
-            rows.append(
-                "| "
-                + " | ".join(
-                    map(
-                        cell,
-                        [
-                            f"[{source['name']}]({source['url']})",
-                            source["version"],
-                            terms[source["name"]],
-                            source["sha256"],
-                        ],
-                    )
-                )
-                + " |"
-            )
+            rows.append(table_row(
+                f"[{source['name']}]({source['url']})",
+                source["version"],
+                terms[source["name"]],
+                source["sha256"],
+            ))
         for source in metadata.get("bundled_sources", []):
-            rows.append(
-                "| "
-                + " | ".join(
-                    map(
-                        cell,
-                        [
-                            source["name"],
-                            source["revision"],
-                            "LGPL; included by " + source["included_by"],
-                            "Included in parent archive",
-                        ],
-                    )
-                )
-                + " |"
-            )
+            rows.append(table_row(
+                source["name"],
+                source["revision"],
+                "LGPL; included by " + source["included_by"],
+                "Included in parent archive",
+            ))
         rows += [
             "",
             f"Image evidence: `{path}` and the adjacent `NOTICE.md`, "
@@ -291,96 +254,12 @@ def main():
         if key not in artifacts or not licenses(artifacts[key]):
             raise SystemExit(f"Missing module license evidence: {key}")
 
-    lines = [
-        "# Software bill of materials",
-        "",
-        "Generated "
-        f"{datetime.datetime.now(datetime.timezone.utc).date().isoformat()} "
-        "with "
-        f"Syft {source['descriptor']['version']}. Host inventory toolchain: "
-        f"`{run(go, 'version').strip()}`.",
-        "",
-        "## Scope and provenance",
-        "",
-        "This snapshot covers the exact selected Go module graph, the "
-        "modules imported by the "
-        "Linux executable, and packages detected in the built runtime "
-        "container. Versions are "
-        "observed or selected versions, not recommendations. Go modules "
-        "are not upgraded by this report.",
-        "",
-        f"- Go modules: **{len(modules)}**, of which **"
-        f"{sum(m['Path'] in imported for m in modules)}** "
-        "are imported by the executable. The remaining graph modules are "
-        "not automatically linked into it.",
-        "- `go.mod` SHA256: `"
-        f"{hashlib.sha256((ROOT / 'go.mod').read_bytes()).hexdigest()}`.",
-        "- `go.sum` SHA256: `"
-        f"{hashlib.sha256((ROOT / 'go.sum').read_bytes()).hexdigest()}`.",
-        "- Runtime image ID: `"
-        f"{image['source']['metadata'].get('imageID', 'not reported')}`.",
-        "- Exported OCI manifest digest: `"
-        f"{image['source']['metadata'].get('manifestDigest', 'not reported')}"
-        "`.",
-        "- Runtime image platform: `"
-        f"{image['source']['metadata'].get('os', 'unknown')}/"
-        f"{image['source']['metadata'].get('architecture', 'unknown')}`.",
-        "",
-        "The image was built from [Containerfile](Containerfile). Its Go "
-        "builder and Node base tags "
-        "are mutable, so rebuilds can change the toolchain, OS packages "
-        "and bundled npm versions. "
-        "This inventories the final runtime image, not the discarded build "
-        "image or the host OS. "
-        "Exporting to OCI can change the manifest digest while preserving "
-        "the image config ID.",
-        "",
-        "## License interpretation",
-        "",
-        "The Unlicense covers only this project's original code and "
-        "packaging. Third-party code "
-        "retains its own licenses and notices. License sets below describe "
-        "files found in a module "
-        "or package; multiple identifiers do not imply a choice of license "
-        "for every file.",
-        "",
-        "Go license evidence comes from the exact downloaded module "
-        "versions, including nested "
-        "LICENSE/COPYING files and NOTICE files, enriched by Syft. "
-        "Version-specific package links "
-        "provide a second way to inspect upstream license information. In "
-        "particular, "
-        "`go.yaml.in/yaml/v3` contains MIT-covered libyaml ports and "
-        "Apache-2.0-covered files; "
-        "`client_golang` contains BSD-3-Clause code alongside Apache-2.0 "
-        "code.",
-        "",
-        "Container license expressions are scanner observations of package "
-        "metadata and installed "
-        "copyright files. `NOASSERTION` means the scanner could not "
-        "establish a license, not that "
-        "the component is unlicensed or covered by The Unlicense. "
-        "Hash-only NOTICE fingerprints "
-        "are not treated as additional license identifiers.",
-        "",
-        "Precompiled Codex, Node and other native binaries may contain "
-        "components without "
-        "discoverable package metadata. This package-level SBOM is not a "
-        "complete file-level "
-        "license audit of those binaries. Consult upstream notices and the "
-        "image's "
-        "`/usr/share/doc/*/copyright` files when redistributing. External "
-        "LLM services, model "
-        "weights, host sshd and developer tools are not bundled "
-        "application imports.",
-        "",
-    ]
-
+    module_tables = []
     for linked, title in [
         (True, "Go modules imported by the executable"),
         (False, "Additional selected Go module graph"),
     ]:
-        lines += [
+        module_tables += [
             f"## {title}",
             "",
             "| Module | Version | Relationship | License identifiers found "
@@ -410,49 +289,15 @@ def main():
                 f"https://pkg.go.dev/{quote(name, safe='/')}"
                 f"@{quote(version)}?tab=licenses"
             )
-            lines.append(
-                "| "
-                + " | ".join(
-                    map(
-                        cell,
-                        [
-                            f"[{name}]({url})",
-                            version,
-                            relationship,
-                            "; ".join(licenses(artifact)),
-                            "; ".join(evidence),
-                        ],
-                    )
-                )
-                + " |"
-            )
-        lines.append("")
+            module_tables.append(table_row(
+                f"[{name}]({url})",
+                version,
+                relationship,
+                "; ".join(licenses(artifact)),
+                "; ".join(evidence),
+            ))
+        module_tables.append("")
 
-    lines += [
-        "The Go runtime and standard library are also part of the "
-        "executable (BSD-3-Clause "
-        "with bundled third-party notices). See the detected `stdlib` "
-        "version in the image "
-        "inventory and [Go's LICENSE](https://go.dev/LICENSE). Module "
-        "checksums are in "
-        "[go.sum](go.sum).",
-        "",
-        "## Container runtime inventory",
-        "",
-        f"The recipe installs `@openai/codex@{codex_version}` (Apache-2.0), "
-        "Node.js (MIT plus bundled "
-        "notices), npm (Artistic-2.0 plus dependencies), and Debian "
-        "packages. The table below "
-        "includes the versions and license metadata actually detected in "
-        "this image. "
-        "See [Codex's license](https://github.com/openai/codex/blob/rust-v"
-        f"{codex_version}/LICENSE), "
-        "[Node's license and bundled notices](https://github.com/nodejs/"
-        f"node/blob/v{node_version}/LICENSE), "
-        "and [npm's license](https://github.com/npm/cli/blob/v"
-        f"{npm_version}/LICENSE).",
-        "",
-    ]
     # Preserve all distinct package/version/license combinations; duplicate
     # installations are represented once, retaining their evidence paths.
     packages = {}
@@ -468,19 +313,7 @@ def main():
         paths.update(
             location["path"] for location in artifact.get("locations", [])
         )
-    lines += [
-        f"Detected **{len(packages)} distinct package/version/license "
-        "records**. "
-        "The Go rows here describe embedded binary metadata, not "
-        "additional copies of the source modules.",
-        "",
-        "<details>",
-        "<summary>Complete detected runtime package list</summary>",
-        "",
-        "| Type | Package | Version | License metadata | Evidence path in "
-        "image |",
-        "| --- | --- | --- | --- | --- |",
-    ]
+    runtime_rows = []
     for key, paths in sorted(packages.items()):
         evidence = sorted(
             path
@@ -488,35 +321,34 @@ def main():
             if path.endswith(("/copyright", "/package.json"))
         )
         row = [*key, "; ".join(evidence or sorted(paths))]
-        lines.append("| " + " | ".join(map(cell, row)) + " |")
-    lines += ["", "</details>", ""]
-    lines += voice_inventory(args.image_archive)
-    lines += [
-        "## Refresh",
-        "",
-        "Install Go, Python 3, rootless Podman, and [Syft](https://"
-        "github.com/anchore/syft). "
-        "Run from the repository root; the archive can be stored outside "
-        "the checkout:",
-        "",
-        "```sh",
-        "podman build -t localhost/ssh-ballpit:sbom .",
-        "podman save --format oci-archive -o /tmp/ssh-ballpit-sbom.oci "
-        "localhost/ssh-ballpit:sbom",
-        "python3 scripts/generate-sbom.py --image-archive /tmp/"
-        "ssh-ballpit-sbom.oci",
-        "```",
-        "",
-        "`GO` and `SYFT` can select explicit tool paths. Generation "
-        "downloads the selected "
-        "module graph, may add missing checksums to `go.sum`, and uses "
-        "network access for license "
-        "enrichment. Review changed licenses and any `NOASSERTION` "
-        "entries, and update the README "
-        "license summary when dependencies or the container recipe change.",
-        "",
-    ]
-    args.output.write_text("\n".join(lines))
+        runtime_rows.append(table_row(*row))
+
+    metadata = image["source"]["metadata"]
+    template = Path(__file__).with_name("sbom.md.in").read_text()
+
+    def checksum(filename):
+        return hashlib.sha256((ROOT / filename).read_bytes()).hexdigest()
+
+    args.output.write_text(template.format(
+        date=datetime.datetime.now(datetime.timezone.utc).date(),
+        syft_version=source["descriptor"]["version"],
+        go_toolchain=run(go, "version").strip(),
+        module_count=len(modules),
+        imported_count=sum(m["Path"] in imported for m in modules),
+        mod_checksum=checksum("go.mod"),
+        sum_checksum=checksum("go.sum"),
+        image_id=metadata.get("imageID", "not reported"),
+        manifest_digest=metadata.get("manifestDigest", "not reported"),
+        os=metadata.get("os", "unknown"),
+        architecture=metadata.get("architecture", "unknown"),
+        codex_version=codex_version,
+        node_version=node_version,
+        npm_version=npm_version,
+        package_count=len(packages),
+        module_tables="\n".join(module_tables),
+        runtime_rows="\n".join(runtime_rows),
+        voice_inventory="\n".join(voice_inventory(args.image_archive)),
+    ))
     print(
         f"Wrote {args.output}: {len(modules)} Go modules, {len(packages)} "
         "runtime records"

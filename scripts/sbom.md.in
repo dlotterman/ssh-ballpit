@@ -1,0 +1,57 @@
+# Software bill of materials
+
+Generated {date} with Syft {syft_version}. Host inventory toolchain: `{go_toolchain}`.
+
+## Scope and provenance
+
+This snapshot covers the exact selected Go module graph, the modules imported by the Linux executable, and packages detected in the built runtime container. Versions are observed or selected versions, not recommendations. Go modules are not upgraded by this report.
+
+- Go modules: **{module_count}**, of which **{imported_count}** are imported by the executable. The remaining graph modules are not automatically linked into it.
+- `go.mod` SHA256: `{mod_checksum}`.
+- `go.sum` SHA256: `{sum_checksum}`.
+- Runtime image ID: `{image_id}`.
+- Exported OCI manifest digest: `{manifest_digest}`.
+- Runtime image platform: `{os}/{architecture}`.
+
+The image was built from [Containerfile](Containerfile). Its Go builder and Node base tags are mutable, so rebuilds can change the toolchain, OS packages and bundled npm versions. This inventories the final runtime image, not the discarded build image or the host OS. Exporting to OCI can change the manifest digest while preserving the image config ID.
+
+## License interpretation
+
+The Unlicense covers only this project's original code and packaging. Third-party code retains its own licenses and notices. License sets below describe files found in a module or package; multiple identifiers do not imply a choice of license for every file.
+
+Go license evidence comes from the exact downloaded module versions, including nested LICENSE/COPYING files and NOTICE files, enriched by Syft. Version-specific package links provide a second way to inspect upstream license information. In particular, `go.yaml.in/yaml/v3` contains MIT-covered libyaml ports and Apache-2.0-covered files; `client_golang` contains BSD-3-Clause code alongside Apache-2.0 code.
+
+Container license expressions are scanner observations of package metadata and installed copyright files. `NOASSERTION` means the scanner could not establish a license, not that the component is unlicensed or covered by The Unlicense. Hash-only NOTICE fingerprints are not treated as additional license identifiers.
+
+Precompiled Codex, Node and other native binaries may contain components without discoverable package metadata. This package-level SBOM is not a complete file-level license audit of those binaries. Consult upstream notices and the image's `/usr/share/doc/*/copyright` files when redistributing. External LLM services, model weights, host sshd and developer tools are not bundled application imports.
+
+{module_tables}
+The Go runtime and standard library are also part of the executable (BSD-3-Clause with bundled third-party notices). See the detected `stdlib` version in the image inventory and [Go's LICENSE](https://go.dev/LICENSE). Module checksums are in [go.sum](go.sum).
+
+## Container runtime inventory
+
+The recipe installs `@openai/codex@{codex_version}` (Apache-2.0), Node.js (MIT plus bundled notices), npm (Artistic-2.0 plus dependencies), and Debian packages. The table below includes the versions and license metadata actually detected in this image. See [Codex's license](https://github.com/openai/codex/blob/rust-v{codex_version}/LICENSE), [Node's license and bundled notices](https://github.com/nodejs/node/blob/v{node_version}/LICENSE), and [npm's license](https://github.com/npm/cli/blob/v{npm_version}/LICENSE).
+
+Detected **{package_count} distinct package/version/license records**. The Go rows here describe embedded binary metadata, not additional copies of the source modules.
+
+<details>
+<summary>Complete detected runtime package list</summary>
+
+| Type | Package | Version | License metadata | Evidence path in image |
+| --- | --- | --- | --- | --- |
+{runtime_rows}
+
+</details>
+
+{voice_inventory}
+## Refresh
+
+Install Go, Python 3, rootless Podman, and [Syft](https://github.com/anchore/syft). Run from the repository root; the archive can be stored outside the checkout:
+
+```sh
+podman build -t localhost/ssh-ballpit:sbom .
+podman save --format oci-archive -o /tmp/ssh-ballpit-sbom.oci localhost/ssh-ballpit:sbom
+python3 scripts/generate-sbom.py --image-archive /tmp/ssh-ballpit-sbom.oci
+```
+
+`GO` and `SYFT` can select explicit tool paths. Generation downloads the selected module graph, may add missing checksums to `go.sum`, and uses network access for license enrichment. Review changed licenses and any `NOASSERTION` entries, and update the README license summary when dependencies or the container recipe change.

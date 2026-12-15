@@ -1,0 +1,8 @@
+## Supplementary Codex native-library inventory
+
+Codex ships native voice libraries even though ssh-ballpit does not use voice. These are easy to miss in package-manager scans. The following versions and source hashes come from the image's `codex-resources/voice/sources.json`; license labels were checked against its accompanying `NOTICE.md` and `licenses/` files. LGPL version labels identify the supplied license texts; consult upstream files for any later-version options.
+
+Meson and Ninja entries in that manifest are upstream build inputs, not bundled runtime libraries, and are excluded from this supplementary runtime table. GVDB is included with GLib under LGPL; sljit is included with PCRE2 under BSD-2-Clause.
+
+| Component | Version / revision | License evidence | Source archive SHA256 |
+| --- | --- | --- | --- |

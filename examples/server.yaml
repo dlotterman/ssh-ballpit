@@ -1,6 +1,6 @@
 ---
-# Paths are relative to this file. Fill in your SSH account and client key
-# fingerprint.
+# Paths are relative to this file.
+# Set your SSH account and client key fingerprint below.
 # Optional whitelist.yaml and blacklist.yaml are loaded from this directory.
 listen: 127.0.0.1:2222
 # Provider diagnostics and Ollama curl replay; includes commands/history.
