@@ -1,3 +1,6 @@
+---
+# Keep each command pattern on one line for copying and review.
+# yamllint disable rule:line-length
 # Optional diagnostics for an unprivileged account. Copy selected patterns into
 # config/whitelist.yaml; this file is not loaded automatically. Each pattern
 # matches the entire command, and the static policy and blacklist still apply.
