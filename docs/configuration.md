@@ -689,4 +689,6 @@ threshold: 30
 ```
 
 Both use Chat Completions. The full reviewer must support JSON object output
-and return the normal tier 2 verdict. Each reviewer uses its own credentials.
+and return the normal tier 2 verdict. Each reviewer uses its own credentials. Tier 1 checks a configured key
+at startup and reads it again per request. Tier 2 loads its key when making
+a provider request.

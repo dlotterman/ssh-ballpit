@@ -166,7 +166,10 @@ func TestTier1YAMLCredentialSources(t *testing.T) {
 			}
 			if tc.valid {
 				key, err := c.Tier1.members()[0].bearerKey()
-				if err != nil || key != "fast-token" {
+				if err != nil {
+					t.Fatalf("read test credential: %v", err)
+				}
+				if key != "fast-token" {
 					t.Fatal("failed to resolve expected credential")
 				}
 			}

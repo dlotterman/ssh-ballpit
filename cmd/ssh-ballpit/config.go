@@ -13,6 +13,8 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+const providerChatCompletions = "openai-chat-completions"
+
 // Provider describes one required reviewer and its credential source.
 // Never log the whole struct: APIKey can contain an inline secret.
 type Provider struct {
@@ -190,7 +192,7 @@ func validateConfig(config Config) (Config, error) {
 		}
 		seen[provider.Name] = true
 		switch provider.Kind {
-		case "ollama", "openai", "anthropic", "openai-chat-completions", "deepseek", "gemini", "openai-subscription":
+		case "ollama", "openai", "anthropic", providerChatCompletions, "deepseek", "gemini", "openai-subscription":
 		default:
 			return config, fmt.Errorf("unsupported provider %q", provider.Kind)
 		}

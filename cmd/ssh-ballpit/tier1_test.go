@@ -484,12 +484,13 @@ func TestSeparateInferenceCredentials(t *testing.T) {
 	full := server("full-test", &fullCalls, func() string { return safeJSON })
 	defer full.Close()
 	old := http.DefaultTransport
+	// Both httptest TLS servers use the same test certificate.
 	http.DefaultTransport = fast.Client().Transport
 	defer func() { http.DefaultTransport = old }()
 	cfg := Config{
 		ReviewSeconds: 5,
 		Tier1:         Tier1Config{Mode: "enforce", Endpoint: fast.URL + "/v1", Model: "small", KeyEnv: "FAST_KEY"},
-		Providers:     []Provider{{Name: "large", Kind: "openai-chat-completions", Endpoint: full.URL + "/v1", Model: "large", KeyEnv: "FULL_KEY", Threshold: 30}},
+		Providers:     []Provider{{Name: "large", Kind: providerChatCompletions, Endpoint: full.URL + "/v1", Model: "large", KeyEnv: "FULL_KEY", Threshold: 30}},
 	}
 	check := func(want bool, nFast, nFull int32) {
 		t.Helper()

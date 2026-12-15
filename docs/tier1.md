@@ -194,13 +194,3 @@ Start in shadow mode. Measure actual tier1 approval coverage after existing
 rules/cache, false approvals against human labels, full-provider calls saved,
 and end-to-end latency including escalations. The supplied 18 examples are not
 a security evaluation or a production-readiness threshold.
-
-### Live check with one engine serving both tiers
-
-In an SSH integration run, both reviewers used the same authenticated HTTPS
-Chat Completions endpoint and Gemma-4-E4B-it-GGUF model. With tier 1 in
-enforce mode, `uname -r` executed with one tier 2 skip. The diagnostic gate
-sent `id -u` to the full reviewer. Its JSON verdict passed the configured
-threshold and the command executed. Gateway counters recorded one full review
-approval and zero provider errors. This run used the operator's mounted key;
-the separate-key routing cases use two HTTPS servers in the Go tests.

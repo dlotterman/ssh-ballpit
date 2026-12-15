@@ -22,12 +22,7 @@ func logStartupConfig(config Config) {
 		"tier1_prompt_override", config.PromptTemplates.Tier1 != nil,
 		"tier2_prompt_override", config.PromptTemplates.Tier2 != nil)
 	for _, member := range config.Tier1.members() {
-		source := "none"
-		if member.KeyFile != "" {
-			source = "file"
-		} else if member.KeyEnv != "" {
-			source = "environment"
-		}
+		source := credentialSource(member.KeyFile, member.KeyEnv)
 		slog.Info("startup tier1 member configuration", "model", member.Model, "endpoint_origin", endpointOrigin(member.Endpoint), "credential_source", source, "key_file", member.KeyFile, "key_env", member.KeyEnv)
 	}
 	slog.Info("startup approval cache configuration", "max_entries", config.ApprovalCacheEntries,
@@ -50,16 +45,12 @@ func logStartupConfig(config Config) {
 			"fingerprints", u.Fingerprints)
 	}
 	for _, p := range config.Providers {
-		source := "none"
+		source := credentialSource(p.KeyFile, p.KeyEnv)
 		switch {
 		case p.Kind == "openai-subscription":
 			source = "codex_home"
 		case p.APIKey != "":
 			source = "inline"
-		case p.KeyFile != "":
-			source = "file"
-		case p.KeyEnv != "":
-			source = "environment"
 		}
 		slog.Info("startup provider configuration", "name", p.Name, "kind", p.Kind,
 			"model", p.Model, "threshold", p.Threshold,
@@ -67,6 +58,16 @@ func logStartupConfig(config Config) {
 			"key_file", p.KeyFile, "key_env", p.KeyEnv,
 			"codex_home", p.CodexHome, "codex_binary", p.CodexBinary)
 	}
+}
+
+func credentialSource(file, env string) string {
+	if file != "" {
+		return "file"
+	}
+	if env != "" {
+		return "environment"
+	}
+	return "none"
 }
 
 // URL paths, queries, fragments and userinfo can contain credentials.
