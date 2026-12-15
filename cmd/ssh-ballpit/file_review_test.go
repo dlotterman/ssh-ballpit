@@ -195,3 +195,12 @@ func TestSFTPReviewGatesBackendOpen(t *testing.T) {
 		t.Fatal("approved open did not reach backend", response, err)
 	}
 }
+
+func TestFileReviewSessionDeadline(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(context.DeadlineExceeded)
+	outcome, safe := reviewFile(ctx, Config{ReviewSeconds: 30}, "user", "backend", "/report")
+	if safe || outcome != "review_timeout" {
+		t.Fatalf("got (%q, %v), want (review_timeout, false)", outcome, safe)
+	}
+}

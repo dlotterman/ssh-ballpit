@@ -238,7 +238,9 @@ cache. File requests do not enter command history or whitelist suggestions.
 itself and descendants at a slash boundary: `/srv/shared` does not match
 `/srv/shared-secret`. One trailing slash is accepted on configured prefixes;
 `/` matches every absolute path. An empty rule list matches nothing. Blacklist
-wins over whitelist. Regex rules are not included in this initial version.
+wins over whitelist. Regex rules are not included in this initial version. A whitelist prefix approves the requested spelling. A symlink
+beneath that directory can point outside it. Use backend filesystem permissions
+or a chroot to enforce a directory boundary.
 
 File opens require absolute UTF-8 paths, at most 4096 bytes, without NUL, empty
 components, trailing slashes, or `.`/`..` components. Use absolute remote paths in

@@ -48,12 +48,12 @@ func (b *sftpTestBackend) Write(data []byte) (int, error) {
 func testOpen(id uint32, name string, flags uint32) sftpPacket {
 	data := append(sftpString(name), make([]byte, 8)...)
 	binary.BigEndian.PutUint32(data[len(data)-8:], flags)
-	return sftpPacket{sftpOpen, id, data}
+	return sftpPacket{kind: sftpOpen, id: id, data: data}
 }
 func testRead(id uint32, handle string) sftpPacket {
 	data := append(sftpString(handle), make([]byte, 12)...)
 	binary.BigEndian.PutUint32(data[len(data)-4:], 32768)
-	return sftpPacket{sftpRead, id, data}
+	return sftpPacket{kind: sftpRead, id: id, data: data}
 }
 func testStatus(p sftpPacket) uint32 {
 	if p.kind != sftpStatus || len(p.data) < 4 {
@@ -65,13 +65,13 @@ func TestSFTPReadOnlyAndHandles(t *testing.T) {
 	backend := &sftpTestBackend{respond: func(p sftpPacket) sftpPacket {
 		switch p.kind {
 		case sftpOpen, sftpOpendir:
-			return sftpPacket{sftpHandle, p.id, sftpString("backend-private")}
+			return sftpPacket{kind: sftpHandle, id: p.id, data: sftpString("backend-private")}
 		case sftpRead:
-			return sftpPacket{sftpData, p.id, sftpString("hello\x00binary")}
+			return sftpPacket{kind: sftpData, id: p.id, data: sftpString("hello\x00binary")}
 		case sftpClose:
-			return sftpError(p.id, 0)
+			return sftpError(p.id, sftpOK)
 		default:
-			return sftpPacket{sftpAttrs, p.id, make([]byte, 4)}
+			return sftpPacket{kind: sftpAttrs, id: p.id, data: make([]byte, 4)}
 		}
 	}}
 	r := sftpRelay{backend: backend, config: Config{SFTP: SFTPConfig{MaxHandles: 1, Whitelist: FileRules{Prefixes: []string{"/shared"}}}}, handles: map[string]sftpOpenHandle{}}
@@ -79,13 +79,13 @@ func TestSFTPReadOnlyAndHandles(t *testing.T) {
 	t.Run("reject flags and mutations", func(t *testing.T) {
 		for _, flags := range []uint32{0, 2, 3, 4, 8, 16, 32, 33, 65, 0xffffffff} {
 			response, err := r.request(ctx, testOpen(1, "/shared/file", flags))
-			if err != nil || testStatus(response) != 3 {
+			if err != nil || testStatus(response) != sftpPermissionDenied {
 				t.Fatalf("flags %d: %v %v", flags, response, err)
 			}
 		}
 		for _, kind := range []byte{6, 9, 10, 13, 14, 15, 18, 20, 200, 255} {
-			response, err := r.request(ctx, sftpPacket{kind, 1, sftpString("/shared/file")})
-			if err != nil || testStatus(response) != 8 {
+			response, err := r.request(ctx, sftpPacket{kind: kind, id: 1, data: sftpString("/shared/file")})
+			if err != nil || testStatus(response) != sftpUnsupported {
 				t.Fatalf("mutation %d: %v %v", kind, response, err)
 			}
 		}
@@ -104,7 +104,7 @@ func TestSFTPReadOnlyAndHandles(t *testing.T) {
 			t.Fatal("backend handle exposed")
 		}
 		response, err = r.request(ctx, testOpen(3, "/shared/other", 1))
-		if err != nil || testStatus(response) != 4 {
+		if err != nil || testStatus(response) != sftpFailure {
 			t.Fatal("handle cap not enforced")
 		}
 		for range 2 {
@@ -114,31 +114,31 @@ func TestSFTPReadOnlyAndHandles(t *testing.T) {
 			}
 		}
 		response, err = r.request(ctx, testRead(5, "backend-private"))
-		if err != nil || testStatus(response) != 3 {
+		if err != nil || testStatus(response) != sftpPermissionDenied {
 			t.Fatal("guessed backend handle accepted")
 		}
-		response, err = r.request(ctx, sftpPacket{sftpReaddir, 6, sftpString(handle)})
-		if err != nil || testStatus(response) != 3 {
+		response, err = r.request(ctx, sftpPacket{kind: sftpReaddir, id: 6, data: sftpString(handle)})
+		if err != nil || testStatus(response) != sftpPermissionDenied {
 			t.Fatal("file used as directory")
 		}
-		response, err = r.request(ctx, sftpPacket{sftpClose, 7, sftpString(handle)})
-		if err != nil || testStatus(response) != 0 {
+		response, err = r.request(ctx, sftpPacket{kind: sftpClose, id: 7, data: sftpString(handle)})
+		if err != nil || testStatus(response) != sftpOK {
 			t.Fatal(response, err)
 		}
 		response, err = r.request(ctx, testRead(8, handle))
-		if err != nil || testStatus(response) != 3 {
+		if err != nil || testStatus(response) != sftpPermissionDenied {
 			t.Fatal("closed handle accepted")
 		}
 	})
 	t.Run("directory handle", func(t *testing.T) {
-		response, err := r.request(ctx, sftpPacket{sftpOpendir, 9, sftpString("/any-directory")})
+		response, err := r.request(ctx, sftpPacket{kind: sftpOpendir, id: 9, data: sftpString("/any-directory")})
 		if err != nil || response.kind != sftpHandle {
 			t.Fatal("metadata requires no review", response, err)
 		}
 		c := sftpCursor{data: response.data}
 		handle := c.str()
 		response, err = r.request(ctx, testRead(10, handle))
-		if err != nil || testStatus(response) != 3 {
+		if err != nil || testStatus(response) != sftpPermissionDenied {
 			t.Fatal("directory used for reading")
 		}
 	})
@@ -385,13 +385,13 @@ func TestSFTPDeadlineAndUnsupportedExtensions(t *testing.T) {
 	for _, extension := range []string{"copy-data", "hardlink@openssh.com", "unknown"} {
 		writeSFTPPacket(ch, sftpPacket{200, 1, sftpString(extension)})
 		response, err := readSFTPPacket(ch)
-		if err != nil || testStatus(response) != 8 {
+		if err != nil || testStatus(response) != sftpUnsupported {
 			t.Fatal("extension did not return unsupported", err)
 		}
 	}
 	// The ordinary exec timeout is one second. SFTP must remain alive beyond it.
 	time.Sleep(time.Duration(config.SessionSeconds)*time.Second + 200*time.Millisecond)
-	writeSFTPPacket(ch, sftpPacket{sftpStat, 2, sftpString("/tmp")})
+	writeSFTPPacket(ch, sftpPacket{kind: sftpStat, id: 2, data: sftpString("/tmp")})
 	response, err := readSFTPPacket(ch)
 	if err != nil || response.kind != sftpAttrs {
 		t.Fatal("SFTP inherited exec timeout", err)
@@ -414,9 +414,9 @@ func TestSFTPLoggingAndCleanupMetrics(t *testing.T) {
 	config.metrics = newDaemonMetrics(config)
 	backend := &sftpTestBackend{respond: func(p sftpPacket) sftpPacket {
 		if p.kind == sftpInit {
-			return sftpPacket{sftpVersion, 3, sftpString("hardlink@openssh.com")}
+			return sftpPacket{kind: sftpVersion, id: 3, data: sftpString("hardlink@openssh.com")}
 		}
-		return sftpPacket{sftpHandle, p.id, sftpString("backend")}
+		return sftpPacket{kind: sftpHandle, id: p.id, data: sftpString("backend")}
 	}}
 	var requests bytes.Buffer
 	writeSFTPPacket(&requests, sftpPacket{kind: sftpInit, id: 6})
@@ -579,7 +579,7 @@ func TestSFTPReviewDisconnectAndExec(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatal(err)
 	}
-	writeSFTPPacket(ch, sftpPacket{sftpInit, 3, nil})
+	writeSFTPPacket(ch, sftpPacket{kind: sftpInit, id: 3, data: nil})
 	if _, err := readSFTPPacket(ch); err != nil {
 		t.Fatal(err)
 	}
@@ -631,7 +631,7 @@ func TestSFTPReviewDisconnectAndExec(t *testing.T) {
 func TestSFTPFailedCloseEndsSession(t *testing.T) {
 	backend := &sftpTestBackend{respond: func(p sftpPacket) sftpPacket { return sftpError(p.id, 4) }}
 	relay := sftpRelay{backend: backend, handles: map[string]sftpOpenHandle{"frontend": {backend: "backend"}}}
-	if _, err := relay.request(context.Background(), sftpPacket{sftpClose, 1, sftpString("frontend")}); err == nil {
+	if _, err := relay.request(context.Background(), sftpPacket{kind: sftpClose, id: 1, data: sftpString("frontend")}); err == nil {
 		t.Fatal("continued after ambiguous backend close")
 	}
 }
@@ -652,7 +652,7 @@ func TestSFTPDuplicateBackendHandle(t *testing.T) {
 	backend := &sftpTestBackend{respond: func(p sftpPacket) sftpPacket { return sftpPacket{kind: sftpHandle, id: p.id, data: sftpString("same")} }}
 	relay := sftpRelay{backend: backend, config: Config{SFTP: SFTPConfig{MaxHandles: 2, Whitelist: FileRules{Paths: []string{"/file"}}}}, handles: make(map[string]sftpOpenHandle)}
 	for _, id := range []uint32{7, 8} {
-		response, err := relay.request(context.Background(), testOpen(id, "/file", sftpReadOnly))
+		response, err := relay.request(context.Background(), testOpen(id, "/file", sftpOpenRead))
 		if id == 7 && (err != nil || response.id != id) {
 			t.Fatalf("first open id=%d error=%v", response.id, err)
 		}

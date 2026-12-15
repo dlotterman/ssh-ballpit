@@ -8,25 +8,28 @@ import (
 
 // SFTP v3 packet types. No extensions are advertised or accepted initially.
 const (
-	sftpInit      byte = 1
-	sftpVersion   byte = 2
-	sftpOpen      byte = 3
-	sftpClose     byte = 4
-	sftpRead      byte = 5
-	sftpLstat     byte = 7
-	sftpFstat     byte = 8
-	sftpOpendir   byte = 11
-	sftpReaddir   byte = 12
-	sftpRealpath  byte = 16
-	sftpStat      byte = 17
-	sftpReadlink  byte = 19
-	sftpStatus    byte = 101
-	sftpHandle    byte = 102
-	sftpData      byte = 103
-	sftpName      byte = 104
-	sftpAttrs     byte = 105
-	maxSFTPPacket      = 256 * 1024
-	maxSFTPRead        = 64 * 1024
+	sftpInit     byte = 1
+	sftpVersion  byte = 2
+	sftpOpen     byte = 3
+	sftpClose    byte = 4
+	sftpRead     byte = 5
+	sftpLstat    byte = 7
+	sftpFstat    byte = 8
+	sftpOpendir  byte = 11
+	sftpReaddir  byte = 12
+	sftpRealpath byte = 16
+	sftpStat     byte = 17
+	sftpReadlink byte = 19
+	sftpStatus   byte = 101
+	sftpHandle   byte = 102
+	sftpData     byte = 103
+	sftpName     byte = 104
+	sftpAttrs    byte = 105
+)
+
+const (
+	maxSFTPPacket = 256 * 1024
+	maxSFTPRead   = 64 * 1024
 )
 
 const (
@@ -36,12 +39,16 @@ const (
 	sftpFailure          = 4
 	sftpBadMessage       = 5
 	sftpUnsupported      = 8
-	sftpReadOnly         = 1
-	sftpAttrSize         = 1
-	sftpAttrUIDGID       = 2
-	sftpAttrPermissions  = 4
-	sftpAttrTimes        = 8
-	sftpAttrExtended     = 0x80000000
+)
+
+const sftpOpenRead = 1 // SSH_FXF_READ
+
+const (
+	sftpAttrSize        = 1
+	sftpAttrUIDGID      = 2
+	sftpAttrPermissions = 4
+	sftpAttrTimes       = 8
+	sftpAttrExtended    = 0x80000000
 )
 
 type sftpPacket struct {
@@ -115,6 +122,14 @@ func (c *sftpCursor) uint32() uint32 {
 		return 0
 	}
 	return binary.BigEndian.Uint32(data)
+}
+
+func (c *sftpCursor) uint64() uint64 {
+	data := c.take(8)
+	if data == nil {
+		return 0
+	}
+	return binary.BigEndian.Uint64(data)
 }
 
 func (c *sftpCursor) str() string {

@@ -232,15 +232,15 @@ func (s gatewaySession) handle(ctx context.Context, ch ssh.Channel, requests <-c
 			}
 		}()
 		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(payload.Command)))
-		s.logger = s.logger.With("backend_user", s.backendUser, "command_sha256", hash)
+		logger := s.logger.With("backend_user", s.backendUser, "command_sha256", hash)
 		if s.config.LogCommands {
-			s.logger = s.logger.With("command", payload.Command)
-			s.logger.Info("ssh command received")
+			logger = logger.With("command", payload.Command)
+			logger.Info("ssh command received")
 		}
 		source, safe, decisionErr := localCommandDecision(s.config, payload.Command)
 		if source != "" {
 			s.reviewer.remember(s.user, s.backendUser, payload.Command, safe, source)
-			s.logger.Info("command policy", "source", source, "safe", safe)
+			logger.Info("command policy", "source", source, "safe", safe)
 		}
 		if decisionErr != nil {
 			if s.config.metrics != nil {
@@ -251,7 +251,7 @@ func (s gatewaySession) handle(ctx context.Context, ch ssh.Channel, requests <-c
 				s.config.metrics.commands.WithLabelValues(outcome).Inc()
 			}
 			fmt.Fprintln(ch.Stderr(), "denied:", decisionErr)
-			s.logger.Info("denied", "reason", source)
+			logger.Info("denied", "reason", source)
 			finish(ch, 126)
 			return
 		}
@@ -259,16 +259,16 @@ func (s gatewaySession) handle(ctx context.Context, ch ssh.Channel, requests <-c
 		if source == "" {
 			var hit bool
 			results, safe, hit = s.reviewer.check(ctx, s.user, s.backendUser, payload.Command)
-			s.logger.Info("approval cache", "hit", hit, "safe", safe)
+			logger.Info("approval cache", "hit", hit, "safe", safe)
 			if isTier1Approval(results, safe) {
 				source = "tier1"
 			}
 			// Model reasons and provider response bodies stay out of logs.
 			for _, r := range results {
 				if r.Tier1 != nil {
-					s.logger.Info("tier1 decision", "mode", r.Tier1.Mode, "decision", r.Tier1.Decision, "reason", r.Tier1.Reason, "duration_ms", r.Tier1.DurationMS)
+					logger.Info("tier1 decision", "mode", r.Tier1.Mode, "decision", r.Tier1.Decision, "reason", r.Tier1.Reason, "duration_ms", r.Tier1.DurationMS)
 				} else {
-					s.logger.Info("review", "reviewer", r.Name, "safe", r.Safe, "error", r.Error)
+					logger.Info("review", "reviewer", r.Name, "safe", r.Safe, "error", r.Error)
 				}
 			}
 		}
@@ -298,14 +298,14 @@ func (s gatewaySession) handle(ctx context.Context, ch ssh.Channel, requests <-c
 		}
 		if err != nil {
 			fmt.Fprintln(ch.Stderr(), "execution failed: backend unavailable or session interrupted")
-			s.logger.Warn("backend failed", "backend", s.config.Backend, "reason", connectionReason(err), "error", err.Error())
+			logger.Warn("backend failed", "backend", s.config.Backend, "reason", connectionReason(err), "error", err.Error())
 		} else {
 			if s.config.LogCommands {
-				s.logger.Info("backend command finished", "exit_status", code)
+				logger.Info("backend command finished", "exit_status", code)
 			}
 			if s.config.suggestions != nil && source == "" {
 				if err := s.config.suggestions.record(payload.Command); err != nil {
-					s.logger.Warn("saving whitelist suggestion failed", "error", err)
+					logger.Warn("saving whitelist suggestion failed", "error", err)
 				}
 			}
 		}

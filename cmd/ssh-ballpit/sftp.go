@@ -11,7 +11,6 @@ import (
 	"io"
 	"log/slog"
 	"sync"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -30,8 +29,6 @@ type sftpRelay struct {
 }
 
 func (s gatewaySession) serveSFTP(ctx context.Context, frontend ssh.Channel) error {
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(s.config.SFTP.SessionSeconds)*time.Second)
-	defer cancel()
 	stop := context.AfterFunc(ctx, func() { frontend.Close() })
 	defer stop()
 	client, closeBackend, err := connectBackend(ctx, s.config, s.backendUser, s.identity, s.verify)
@@ -82,7 +79,8 @@ func (r *sftpRelay) run(ctx context.Context, frontend io.ReadWriter) error {
 	if err != nil {
 		return err
 	}
-	if hello.kind != sftpInit || hello.id < 3 || len(hello.data) != 0 {
+	clientVersion := hello.id // INIT carries the version in the request-ID position.
+	if hello.kind != sftpInit || clientVersion < 3 || len(hello.data) != 0 {
 		return errors.New("unsupported SFTP initialization")
 	}
 	if err := writeSFTPPacket(r.backend, sftpPacket{kind: sftpInit, id: 3}); err != nil {
@@ -138,67 +136,113 @@ func (r *sftpRelay) recordOpen(id uint32, name, outcome string) {
 	}
 }
 
+// request returns a status packet for a refused operation. An error ends the session.
 func (r *sftpRelay) request(ctx context.Context, packet sftpPacket) (sftpPacket, error) {
-	original := packet
-	cursor := sftpCursor{data: packet.data}
-	var name, frontendHandle string
-	var readSize uint32
 	switch packet.kind {
 	case sftpOpen:
-		name = cursor.str()
-		flags := cursor.uint32()
-		cursor.attrs()
-		if !cursor.done() {
-			return sftpError(packet.id, sftpBadMessage), nil
-		}
-		// READ must be the only flag; even unknown bits and EXCL are rejected.
-		if flags != sftpReadOnly {
-			r.recordOpen(packet.id, name, "flags_rejected")
-			return sftpError(packet.id, sftpPermissionDenied), nil
-		}
-		if len(r.handles) >= r.config.SFTP.MaxHandles {
-			r.recordOpen(packet.id, name, "handle_limit")
-			return sftpError(packet.id, sftpFailure), nil
-		}
-		outcome, safe := reviewFile(ctx, r.config, r.user, r.backendUser, name)
-		r.recordOpen(packet.id, name, outcome)
-		if !safe {
-			return sftpError(packet.id, sftpPermissionDenied), nil
-		}
+		return r.handleOpen(ctx, packet)
 	case sftpOpendir, sftpStat, sftpLstat, sftpRealpath, sftpReadlink:
-		name = cursor.str()
-		if !cursor.done() || !validSFTPPath(name) {
-			return sftpError(packet.id, sftpBadMessage), nil
-		}
-		if packet.kind == sftpOpendir && len(r.handles) >= r.config.SFTP.MaxHandles {
-			return sftpError(packet.id, sftpFailure), nil
-		}
+		return r.handlePathRequest(ctx, packet)
 	case sftpRead, sftpClose, sftpFstat, sftpReaddir:
-		frontendHandle = cursor.str()
-		tail := cursor.data
-		if packet.kind == sftpRead {
-			cursor.take(8)
-			readSize = cursor.uint32()
-		}
-		if !cursor.done() {
-			return sftpError(packet.id, sftpBadMessage), nil
-		}
-		handle, ok := r.handles[frontendHandle]
-		if !ok || (packet.kind == sftpRead && handle.directory) || (packet.kind == sftpReaddir && !handle.directory) {
-			return sftpError(packet.id, sftpPermissionDenied), nil
-		}
-		if packet.kind == sftpRead && readSize > maxSFTPRead {
-			// Older rclone clients advance pipelined offsets by the requested
-			// length. A short DATA reply mid-file would leave a gap.
-			if readSize > maxSFTPPacket-9 {
-				return sftpError(packet.id, sftpFailure), nil
-			}
-			return r.readChunks(ctx, packet.id, handle.backend, binary.BigEndian.Uint64(tail), readSize)
-		}
-		packet.data = append(sftpString(handle.backend), tail...)
+		return r.handleHandleRequest(ctx, packet)
 	default:
 		return sftpError(packet.id, sftpUnsupported), nil
 	}
+}
+
+func (r *sftpRelay) handleOpen(ctx context.Context, packet sftpPacket) (sftpPacket, error) {
+	cursor := sftpCursor{data: packet.data}
+	name := cursor.str()
+	flags := cursor.uint32()
+	cursor.attrs()
+	if !cursor.done() {
+		return sftpError(packet.id, sftpBadMessage), nil
+	}
+	// READ must be the only flag; even unknown bits and EXCL are rejected.
+	if flags != sftpOpenRead {
+		r.recordOpen(packet.id, name, "flags_rejected")
+		return sftpError(packet.id, sftpPermissionDenied), nil
+	}
+	if len(r.handles) >= r.config.SFTP.MaxHandles {
+		r.recordOpen(packet.id, name, "handle_limit")
+		return sftpError(packet.id, sftpFailure), nil
+	}
+	outcome, safe := reviewFile(ctx, r.config, r.user, r.backendUser, name)
+	r.recordOpen(packet.id, name, outcome)
+	if !safe {
+		return sftpError(packet.id, sftpPermissionDenied), nil
+	}
+	response, err := r.forward(ctx, packet, 0)
+	if err == nil && response.kind == sftpStatus {
+		cursor := sftpCursor{data: response.data}
+		if cursor.uint32() == sftpPermissionDenied {
+			r.recordOpen(packet.id, name, "backend_permission_denied")
+		} else {
+			r.recordOpen(packet.id, name, "backend_error")
+		}
+	}
+	return response, err
+}
+
+func (r *sftpRelay) handlePathRequest(ctx context.Context, packet sftpPacket) (sftpPacket, error) {
+	cursor := sftpCursor{data: packet.data}
+	name := cursor.str()
+	if !cursor.done() || !validSFTPPath(name) {
+		return sftpError(packet.id, sftpBadMessage), nil
+	}
+	if packet.kind == sftpOpendir && len(r.handles) >= r.config.SFTP.MaxHandles {
+		return sftpError(packet.id, sftpFailure), nil
+	}
+	return r.forward(ctx, packet, 0)
+}
+
+func (r *sftpRelay) handleHandleRequest(ctx context.Context, packet sftpPacket) (sftpPacket, error) {
+	cursor := sftpCursor{data: packet.data}
+	frontendHandle := cursor.str()
+	var offset uint64
+	var readSize uint32
+	if packet.kind == sftpRead {
+		offset = cursor.uint64()
+		readSize = cursor.uint32()
+	}
+	if !cursor.done() {
+		return sftpError(packet.id, sftpBadMessage), nil
+	}
+	handle, ok := r.handles[frontendHandle]
+	if !ok || (packet.kind == sftpRead && handle.directory) || (packet.kind == sftpReaddir && !handle.directory) {
+		return sftpError(packet.id, sftpPermissionDenied), nil
+	}
+	if packet.kind == sftpRead && readSize > maxSFTPRead {
+		// Older rclone clients advance pipelined offsets by the requested
+		// length. A short DATA reply mid-file would leave a gap.
+		if readSize > maxSFTPPacket-9 {
+			return sftpError(packet.id, sftpFailure), nil
+		}
+		return r.readChunks(ctx, packet.id, handle.backend, offset, readSize)
+	}
+	packet.data = sftpString(handle.backend)
+	if packet.kind == sftpRead {
+		packet.data = binary.BigEndian.AppendUint64(packet.data, offset)
+		packet.data = binary.BigEndian.AppendUint32(packet.data, readSize)
+	}
+	response, err := r.forward(ctx, packet, readSize)
+	if err != nil {
+		return sftpPacket{}, err
+	}
+	if packet.kind == sftpClose {
+		cursor := sftpCursor{data: response.data}
+		if cursor.uint32() != sftpOK {
+			return sftpPacket{}, errors.New("backend SFTP close failed")
+		}
+		delete(r.handles, frontendHandle)
+		if r.config.metrics != nil {
+			r.config.metrics.sftpHandles.Dec()
+		}
+	}
+	return response, nil
+}
+
+func (r *sftpRelay) forward(ctx context.Context, packet sftpPacket, readSize uint32) (sftpPacket, error) {
 	// A deadline can expire during a model review. Never open afterward.
 	if err := ctx.Err(); err != nil {
 		return sftpPacket{}, err
@@ -210,55 +254,38 @@ func (r *sftpRelay) request(ctx context.Context, packet sftpPacket) (sftpPacket,
 	if err != nil {
 		return sftpPacket{}, err
 	}
-	if response.id != packet.id || !validSFTPResponse(original.kind, response, readSize) {
+	if response.id != packet.id || !validSFTPResponse(packet.kind, response, readSize) {
 		return sftpPacket{}, errors.New("invalid backend SFTP response")
 	}
 	if response.kind == sftpHandle {
-		cursor = sftpCursor{data: response.data}
-		backendHandle := cursor.str()
-		// A backend cannot alias a newly approved open to an existing handle.
-		for _, handle := range r.handles {
-			if handle.backend == backendHandle {
-				return sftpPacket{}, errors.New("duplicate backend SFTP handle")
-			}
-		}
-		var token [32]byte
-		if _, err := rand.Read(token[:]); err != nil {
-			return sftpPacket{}, err
-		}
-		key := hex.EncodeToString(token[:])
-		r.handles[key] = sftpOpenHandle{backend: backendHandle, directory: packet.kind == sftpOpendir}
-		if r.config.metrics != nil {
-			r.config.metrics.sftpHandles.Inc()
-		}
-		response.data = sftpString(key)
-	}
-	if response.kind == sftpStatus {
-		cursor = sftpCursor{data: response.data}
-		code := cursor.uint32()
-		// A failed CLOSE leaves the backend handle lifetime uncertain. Tear down
-		// this session before the backend can recycle the identifier.
-		if packet.kind == sftpClose && code != sftpOK {
-			return sftpPacket{}, errors.New("backend SFTP close failed")
-		}
-		if packet.kind == sftpClose {
-			delete(r.handles, frontendHandle)
-			if r.config.metrics != nil {
-				r.config.metrics.sftpHandles.Dec()
-			}
-		}
-		if packet.kind == sftpOpen {
-			if code == sftpPermissionDenied {
-				r.recordOpen(packet.id, name, "backend_permission_denied")
-			} else {
-				r.recordOpen(packet.id, name, "backend_error")
-			}
-		}
+		return r.trackHandle(packet, response)
 	}
 	if response.kind == sftpData && r.config.metrics != nil {
-		cursor = sftpCursor{data: response.data}
+		cursor := sftpCursor{data: response.data}
 		r.config.metrics.sftpBytes.Add(float64(len(cursor.str())))
 	}
+	return response, nil
+}
+
+func (r *sftpRelay) trackHandle(packet, response sftpPacket) (sftpPacket, error) {
+	cursor := sftpCursor{data: response.data}
+	backendHandle := cursor.str()
+	// A backend cannot alias a newly approved open to an existing handle.
+	for _, handle := range r.handles {
+		if handle.backend == backendHandle {
+			return sftpPacket{}, errors.New("duplicate backend SFTP handle")
+		}
+	}
+	var token [32]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		return sftpPacket{}, err
+	}
+	key := hex.EncodeToString(token[:])
+	r.handles[key] = sftpOpenHandle{backend: backendHandle, directory: packet.kind == sftpOpendir}
+	if r.config.metrics != nil {
+		r.config.metrics.sftpHandles.Inc()
+	}
+	response.data = sftpString(key)
 	return response, nil
 }
 

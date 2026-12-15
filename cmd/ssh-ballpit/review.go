@@ -94,6 +94,6 @@ func reviewProviders(ctx context.Context, config Config, askProvider func(contex
 	for _, result := range results {
 		safe = safe && result.Safe
 	}
-	err := ctx.Err()
+	err := context.Cause(ctx)
 	return results, safe && err == nil, err
 }
