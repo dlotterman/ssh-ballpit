@@ -1,0 +1,21 @@
+---
+name: Lint
+
+"on": [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install linters
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y pycodestyle yamllint
+      - name: Check Python and YAML
+        run: |
+          pycodestyle scripts
+          yamllint .github/workflows examples

@@ -1,3 +1,6 @@
+---
+# Keep each command pattern on one line for copying and review.
+# yamllint disable rule:line-length
 # Extended Linux diagnostics. Load explicitly with --whitelist-file after review.
 # The gateway matches one entire simple command, including option order.
 # Unit status, unit definitions, journals and process listings can reveal arguments
