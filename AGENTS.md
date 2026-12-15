@@ -1,8 +1,8 @@
 # Working on ssh-ballpit
 
-This is a Go SSH command gateway. It accepts one exec request per connection,
-reviews the command, and forwards approved text unchanged to a separate local
-sshd. It is an experiment, not a sandbox or transparent SSH relay.
+This is a Go SSH command gateway. It accepts one exec request or opt-in SFTP session per connection. It reviews
+commands and forwards approved text unchanged to a separate local sshd; SFTP
+file opens use separate rules and review before relaying to a read-only subsystem. It is an experiment, not a sandbox or transparent SSH relay.
 
 ## Code and documentation
 
@@ -13,6 +13,7 @@ are relative to that directory. Keep the repository root free of application sou
 - `server.go`: listener lifecycle, SSH sessions and command execution flow.
 - `auth.go`, `backend.go`, `keys.go`: client authentication, backend relay and keys.
 - `policy.go`: non-overridable static shell checks.
+- `sftp.go`, `sftp_wire.go`, `file_review.go`: bounded read-only SFTP relay, protocol validation, file rules and dedicated review.
 - `connection_errors.go`: bounded connection error categories for logs/metrics.
 - `command_rules.go`: optional whitelist/blacklist YAML and regex matching.
 - `cache.go`, `history.go`: approval cache and per-user decision history.
@@ -52,7 +53,9 @@ preserving the intended networking, file permissions and user mappings.
 - Keep SSH and CLI `check` decisions consistent. `providers-test` must always call
   providers, even when command rules would match its diagnostic command.
 - Preserve client/backend identity separation, backend host-key verification,
-  loopback-only backend addresses, EOF on backend stdin, and session deadlines.
+  loopback-only backend addresses, EOF on ordinary exec backend stdin, and session deadlines.
+- SFTP relays metadata without model calls, reviews read opens once per handle,
+  rejects mutations/extensions, and leaves filesystem access to the backend.
 - Do not change the host's existing sshd configuration as part of gateway work.
 - Compile and validate rules at startup; do not silently ignore invalid files.
   Configuration changes require restart and a fresh in-memory approval cache.

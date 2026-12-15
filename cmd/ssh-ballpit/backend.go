@@ -24,13 +24,37 @@ func backendHostKeys(config Config) (ssh.HostKeyCallback, error) {
 // stdout and stderr are written concurrently; callers must provide separate
 // writers or a shared writer that explicitly supports concurrent writes.
 func execute(ctx context.Context, config Config, user, command string, stdout, stderr io.Writer, identity ssh.Signer, verify ssh.HostKeyCallback) (uint32, error) {
+	client, closeBackend, err := connectBackend(ctx, config, user, identity, verify)
+	if err != nil {
+		return 255, err
+	}
+	defer closeBackend()
+
+	session, err := client.NewSession()
+	if err != nil {
+		return 255, backendFailure{stage: "open_session", reason: connectionReason(err)}
+	}
+	defer session.Close()
+	session.Stdout = stdout
+	session.Stderr = stderr
+	// nil Stdin provides EOF; client data can never become an unchecked program.
+	err = session.Run(command)
+	if err == nil {
+		return 0, nil
+	}
+	if status, ok := err.(*ssh.ExitError); ok {
+		return uint32(status.ExitStatus()), nil
+	}
+	return 255, backendFailure{stage: "execute", reason: connectionReason(err)}
+}
+
+// connectBackend shares authentication and cancellation between exec and SFTP.
+func connectBackend(ctx context.Context, config Config, user string, identity ssh.Signer, verify ssh.HostKeyCallback) (*ssh.Client, func(), error) {
 	conn, err := (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, "tcp", config.Backend)
 	if err != nil {
-		return 255, backendFailure{stage: "connect", reason: connectionReason(err)}
+		return nil, nil, backendFailure{stage: "connect", reason: connectionReason(err)}
 	}
-	defer conn.Close()
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
-	defer stop()
 	conn.SetDeadline(time.Now().Add(10 * time.Second))
 	clientConfig := &ssh.ClientConfig{
 		User: user,
@@ -56,25 +80,14 @@ func execute(ctx context.Context, config Config, user, command string, stdout, s
 	}
 	clientConn, channels, requests, err := ssh.NewClientConn(conn, config.Backend, clientConfig)
 	if err != nil {
-		return 255, backendFailure{stage: "handshake", reason: connectionReason(err)}
+		stop()
+		conn.Close()
+		return nil, nil, backendFailure{stage: "handshake", reason: connectionReason(err)}
 	}
 	conn.SetDeadline(time.Time{})
 	client := ssh.NewClient(clientConn, channels, requests)
-	defer client.Close()
-	session, err := client.NewSession()
-	if err != nil {
-		return 255, backendFailure{stage: "open_session", reason: connectionReason(err)}
-	}
-	defer session.Close()
-	session.Stdout = stdout
-	session.Stderr = stderr
-	// nil Stdin provides EOF; client data can never become an unchecked program.
-	err = session.Run(command)
-	if err == nil {
-		return 0, nil
-	}
-	if status, ok := err.(*ssh.ExitError); ok {
-		return uint32(status.ExitStatus()), nil
-	}
-	return 255, backendFailure{stage: "execute", reason: connectionReason(err)}
+	return client, func() {
+		stop()
+		client.Close()
+	}, nil
 }

@@ -2,7 +2,7 @@
 
 ssh-ballpit terminates the client's SSH connection, reviews the requested command,
 and opens a separate SSH connection to the host's existing sshd only after approval.
-It handles one command per connection. It is not an interactive shell or a
+It handles one command or opt-in SFTP session per connection. It is not an interactive shell or a
 ProxyJump relay, and it does not change the existing sshd configuration.
 
 For example:
@@ -22,7 +22,12 @@ flowchart TD
     capacity -->|No| close["Log rejection and close"]
     capacity -->|Yes| auth["SSH handshake and client authentication"]
     auth -->|Failure| close
-    auth -->|Success| exec["Accept one session with an exec request"]
+    auth -->|Success| session["Accept one SSH session"]
+    session -->|exec| exec["Receive command"]
+    session -->|sftp subsystem, enabled| sftp["Connect to read-only backend SFTP"]
+    sftp --> files["Relay metadata; review file opens with blacklist then whitelist then models"]
+    files -->|Approved| reads["Relay reads on approved handle; no repeated review"]
+    files -->|Denied| deniedfile["Return SFTP error"]
     exec --> policy{"Static command policy passes?"}
     policy -->|No| reject["Record rejection and return exit 126"]
     policy -->|Yes| blacklist{"Blacklist matches command or a simple invocation?"}
@@ -84,13 +89,18 @@ ERROR level, including the public key and fingerprint after successful authentic
 An unsigned key offer is not a successful login.
 
 After authentication, `session_seconds` (default 300) bounds the remaining session,
-including review and execution. A disconnect or daemon shutdown cancels its work.
+including review and execution. Accepting an enabled SFTP subsystem resets this
+bound to `sftp.session_seconds` (default 1800). A disconnect or daemon shutdown
+cancels its work.
 
 ## 3. Receive one command
 
 The handler permits one SSH `session` channel and an `exec` request. It rejects
 forwarding channels and requests such as PTY allocation, interactive shell,
-subsystem, and environment requests. This also excludes SFTP and ProxyJump use.
+unsupported subsystem, and environment requests. ProxyJump remains unsupported.
+When `sftp.enabled` is true, the exact `sftp` subsystem starts the separate
+[read-only download flow](sftp.md); ordinary exec policy and stdin EOF remain
+unchanged.
 
 The daemon decodes the command and calculates its SHA256 hash for logs. If
 `log_commands: true`, receipt, decision and backend result events include the plaintext command. Accepting the SSH `exec`
@@ -201,7 +211,7 @@ authentication remains required. See [lab key discovery](configuration.md#lab-ke
 ## 9. Execute, relay results, and release the slot
 
 The daemon sends the exact approved command in a backend SSH exec request.
-Backend stdin is EOF: client input is not forwarded as an unchecked program.
+For ordinary exec, backend stdin is EOF: client input is not forwarded as an unchecked program.
 Stdout and stderr are relayed to the original client. Output is not reviewed by
 the LLMs, and execution is not continuously supervised by them.
 

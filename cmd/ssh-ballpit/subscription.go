@@ -161,6 +161,10 @@ func askCodex(ctx context.Context, provider Provider, user, command string) (*Ve
 }
 
 func askCodexWithHistory(ctx context.Context, provider Provider, user, command string, history recentHistory) (*Verdict, error) {
+	return askCodexPayload(ctx, provider, provider.prompt(), marshalReviewPayload(user, command, history))
+}
+
+func askCodexPayload(ctx context.Context, provider Provider, systemPrompt string, payload []byte) (*Verdict, error) {
 	// Serialize processes so rotating credentials have a single owner at a time.
 	select {
 	case codexReviewSlot <- struct{}{}:
@@ -232,7 +236,7 @@ func askCodexWithHistory(ctx context.Context, provider Provider, user, command s
 		"ephemeral":               true,
 		"approvalPolicy":          "never",
 		"sandbox":                 "read-only",
-		"baseInstructions":        provider.prompt(),
+		"baseInstructions":        systemPrompt,
 		"developerInstructions":   "Return the verdict only. Do not call tools.",
 		"environments":            []any{},
 		"dynamicTools":            []any{},
@@ -258,7 +262,6 @@ func askCodexWithHistory(ctx context.Context, provider Provider, user, command s
 	if thread.Thread.Environments == nil || len(thread.Thread.Environments) != 0 || len(thread.InstructionSources) != 0 || thread.Sandbox.Type != "readOnly" || thread.Sandbox.NetworkAccess {
 		return nil, fmt.Errorf("Codex did not establish an isolated review session")
 	}
-	payload := marshalReviewPayload(user, command, history)
 	id, err := rpc.send("turn/start", map[string]any{
 		"threadId": thread.Thread.ID,
 		"input": []any{map[string]any{

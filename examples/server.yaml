@@ -18,6 +18,22 @@ users:
     fingerprints:
       - SHA256:REPLACE_WITH_CLIENT_KEY_FINGERPRINT
 
+# Optional read-only downloads through an operator-configured backend subsystem.
+# See docs/sftp.md; the gateway does not change sshd configuration.
+# sftp:
+#   enabled: true
+#   backend_subsystem: sftp-readonly
+#   session_seconds: 1800
+#   max_handles: 64
+#   log_file_paths: false
+#   review_context: Shared reports are intended for agent downloads.
+#   # Keep whitelisted directories and ancestors operator-controlled.
+#   # Links are followed with the mapped backend user's permissions.
+#   whitelist:
+#     prefixes: [/srv/shared/reports]
+#   blacklist:
+#     paths: [/etc/passwd]
+
 # Optional tier1 jury. Set the tunnel ports and model IDs for your deployment.
 # tier1:
 #   mode: shadow  # off | shadow | enforce
@@ -36,3 +52,6 @@ users:
 #   tier2: |
 #     {{.Default}}
 #     Treat package installation from unverified sources as high risk.
+#   sftp: |
+#     {{.Default}}
+#     Treat unpublished customer exports as confidential.

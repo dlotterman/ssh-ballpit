@@ -41,11 +41,15 @@ type User struct {
 
 // PromptTemplates holds optional system instructions for each jury.
 type PromptTemplates struct {
+	SFTP  *string `json:"sftp,omitempty" yaml:"sftp,omitempty"`
 	Tier1 *string `json:"tier1,omitempty" yaml:"tier1,omitempty"`
 	Tier2 *string `json:"tier2,omitempty" yaml:"tier2,omitempty"`
 }
 
 type Config struct {
+	// Optional read-only file relay.
+	SFTP SFTPConfig `json:"sftp" yaml:"sftp"`
+
 	// SSH listeners, keys and account mappings.
 	Listen         string          `json:"listen" yaml:"listen"`
 	HostKey        string          `json:"host_key" yaml:"host_key"`
@@ -164,6 +168,9 @@ func setSSHPath(path *string, rolePath, roleName string) error {
 }
 
 func validateConfig(config Config) (Config, error) {
+	if err := config.SFTP.validate(); err != nil {
+		return config, err
+	}
 	if config.ApprovalCacheEntries < -1 {
 		return config, fmt.Errorf("approval_cache_entries must be -1 (disabled), 0 (default), or positive")
 	}
@@ -220,6 +227,10 @@ func validateConfig(config Config) (Config, error) {
 	tier2, err := renderPrompt(config.PromptTemplates.Tier2, instructions)
 	if err != nil {
 		return config, fmt.Errorf("prompt_templates.tier2: %w", err)
+	}
+	config.SFTP.systemPrompt, err = renderPrompt(config.PromptTemplates.SFTP, fileInstructions)
+	if err != nil {
+		return config, fmt.Errorf("prompt_templates.sftp: %w", err)
 	}
 	for i := range config.Providers {
 		config.Providers[i].systemPrompt = tier2

@@ -24,7 +24,11 @@ func askWithHistory(ctx context.Context, provider Provider, user, command string
 	return askWithDiagnostics(ctx, provider, user, command, history, false)
 }
 
-func askWithDiagnostics(ctx context.Context, provider Provider, user, command string, history recentHistory, verbose bool) (verdict *Verdict, resultErr error) {
+func askWithDiagnostics(ctx context.Context, provider Provider, user, command string, history recentHistory, verbose bool) (*Verdict, error) {
+	return askPayload(ctx, provider, user, command, provider.prompt(), marshalReviewPayload(user, command, history), verbose)
+}
+
+func askPayload(ctx context.Context, provider Provider, user, command, systemPrompt string, payload []byte, verbose bool) (verdict *Verdict, resultErr error) {
 	diagnostic := reviewDiagnostic{
 		enabled:  verbose,
 		provider: provider,
@@ -37,11 +41,10 @@ func askWithDiagnostics(ctx context.Context, provider Provider, user, command st
 
 	if provider.Kind == "openai-subscription" {
 		diagnostic.stage = "subscription_review"
-		return askCodexWithHistory(ctx, provider, user, command, history)
+		return askCodexPayload(ctx, provider, systemPrompt, payload)
 	}
-	payload := marshalReviewPayload(user, command, history)
 	messages := []any{
-		map[string]string{"role": "system", "content": provider.prompt()},
+		map[string]string{"role": "system", "content": systemPrompt},
 		map[string]string{"role": "user", "content": string(payload)},
 	}
 	endpoint := strings.TrimRight(provider.Endpoint, "/")
@@ -79,7 +82,7 @@ func askWithDiagnostics(ctx context.Context, provider Provider, user, command st
 		endpoint += "/responses"
 		body = map[string]any{
 			"model":        provider.Model,
-			"instructions": provider.prompt(),
+			"instructions": systemPrompt,
 			"input":        string(payload),
 			"store":        false,
 			"text":         map[string]any{"format": map[string]string{"type": "json_object"}},
@@ -91,7 +94,7 @@ func askWithDiagnostics(ctx context.Context, provider Provider, user, command st
 		headers["anthropic-version"] = "2023-06-01"
 		body = map[string]any{
 			"model":      provider.Model,
-			"system":     provider.prompt(),
+			"system":     systemPrompt,
 			"messages":   messages[1:],
 			"max_tokens": 1024,
 		}
@@ -101,7 +104,7 @@ func askWithDiagnostics(ctx context.Context, provider Provider, user, command st
 		delete(headers, "Authorization")
 		body = map[string]any{
 			"systemInstruction": map[string]any{
-				"parts": []any{map[string]string{"text": provider.prompt()}},
+				"parts": []any{map[string]string{"text": systemPrompt}},
 			},
 			"contents": []any{map[string]any{
 				"role":  "user",

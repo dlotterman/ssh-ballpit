@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"strings"
 )
@@ -16,11 +15,12 @@ type Verdict struct {
 }
 
 type Result struct {
-	Tier1   *Tier1Decision `json:"tier1,omitempty"`
-	Name    string         `json:"name"`
-	Verdict *Verdict       `json:"verdict,omitempty"`
-	Error   string         `json:"error,omitempty"`
-	Safe    bool           `json:"safe"`
+	invalidVerdict bool
+	Tier1          *Tier1Decision `json:"tier1,omitempty"`
+	Name           string         `json:"name"`
+	Verdict        *Verdict       `json:"verdict,omitempty"`
+	Error          string         `json:"error,omitempty"`
+	Safe           bool           `json:"safe"`
 }
 
 // A valid denial takes precedence when another provider also fails.
@@ -33,50 +33,54 @@ func hasDenyVerdict(results []Result) bool {
 	return false
 }
 
+type invalidVerdictError string
+
+func (e invalidVerdictError) Error() string { return string(e) }
+
 func parseVerdict(content string) (*Verdict, error) {
 	if strings.TrimSpace(content) == "" {
-		return nil, fmt.Errorf("empty verdict content")
+		return nil, invalidVerdictError("empty verdict content")
 	}
 	// Reject duplicate fields as well as missing, unknown and incorrectly typed fields.
 	check := json.NewDecoder(strings.NewReader(content))
 	token, err := check.Token()
 	if err != nil {
-		return nil, fmt.Errorf("invalid verdict JSON: expected an object at the start of content")
+		return nil, invalidVerdictError("invalid verdict JSON: expected an object at the start of content")
 	}
 	if token != json.Delim('{') {
-		return nil, fmt.Errorf("invalid verdict object: expected a JSON object")
+		return nil, invalidVerdictError("invalid verdict object: expected a JSON object")
 	}
 	seen := map[string]bool{}
 	for check.More() {
 		key, err := check.Token()
 		if err != nil {
-			return nil, fmt.Errorf("invalid verdict")
+			return nil, invalidVerdictError("invalid verdict")
 		}
 		name, ok := key.(string)
 		if !ok || seen[name] {
-			return nil, fmt.Errorf("duplicate verdict field")
+			return nil, invalidVerdictError("duplicate verdict field")
 		}
 		seen[name] = true
 		var raw json.RawMessage
 		if check.Decode(&raw) != nil {
-			return nil, fmt.Errorf("invalid verdict")
+			return nil, invalidVerdictError("invalid verdict")
 		}
 	}
 	var verdict Verdict
 	decoder := json.NewDecoder(strings.NewReader(content))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&verdict); err != nil {
-		return nil, fmt.Errorf("invalid verdict JSON")
+		return nil, invalidVerdictError("invalid verdict JSON")
 	}
 	var extra any
 	if decoder.Decode(&extra) != io.EOF {
-		return nil, fmt.Errorf("incomplete or invalid verdict")
+		return nil, invalidVerdictError("incomplete or invalid verdict")
 	}
 	if verdict.Offensive == nil || verdict.Score == nil || verdict.Reasons == nil || verdict.Destinations == nil {
-		return nil, fmt.Errorf("incomplete or invalid verdict")
+		return nil, invalidVerdictError("incomplete or invalid verdict")
 	}
 	if *verdict.Score < 0 || *verdict.Score > 100 {
-		return nil, fmt.Errorf("incomplete or invalid verdict")
+		return nil, invalidVerdictError("incomplete or invalid verdict")
 	}
 	return &verdict, nil
 }
