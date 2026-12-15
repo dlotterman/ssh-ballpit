@@ -3,9 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,9 +24,11 @@ func TestBusyFallbackCachesOnlyFullApproval(t *testing.T) {
 				return
 			}
 		}
-		io.WriteString(w, `{"choices":[{"finish_reason":"stop","message":{"content":"{\"decision\":\"approve\"}"}}]}`)
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]string{"content": `{"decision":"approve"}`}}}})
 	}))
 	defer small.Close()
+	releaseFirst := sync.OnceFunc(func() { close(release) })
+	defer releaseFirst()
 	full := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fullCalls.Add(1)
 		json.NewEncoder(w).Encode(map[string]any{"done": true, "message": map[string]string{"content": safeJSON}})
@@ -39,10 +41,11 @@ func TestBusyFallbackCachesOnlyFullApproval(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	firstApproved := make(chan bool, 1)
+	type decision struct{ safe, hit bool }
+	firstDecision := make(chan decision, 1)
 	go func() {
 		_, safe, hit := reviewer.check(ctx, "alice", "backend", "uname -m")
-		firstApproved <- safe && !hit
+		firstDecision <- decision{safe: safe, hit: hit}
 	}()
 	select {
 	case <-entered:
@@ -50,12 +53,18 @@ func TestBusyFallbackCachesOnlyFullApproval(t *testing.T) {
 		t.Fatal("first command never reached tier 1")
 	}
 	results, safe, hit := reviewer.check(ctx, "alice", "backend", "uname -n")
-	if !safe || hit || len(results) != 2 || results[1].Tier1 == nil || results[1].Tier1.Reason != tier1Busy {
+	var busy bool
+	for _, result := range results {
+		if result.Tier1 != nil && result.Tier1.Reason == tier1Busy {
+			busy = true
+		}
+	}
+	if !safe || hit || len(results) != 2 || !busy {
 		t.Fatalf("concurrent command did not escalate on a busy slot: %+v", results)
 	}
-	close(release)
-	if !<-firstApproved {
-		t.Fatal("first command was not approved")
+	releaseFirst()
+	if got := <-firstDecision; !got.safe || got.hit {
+		t.Fatalf("first decision %+v, want approved cache miss", got)
 	}
 	if _, safe, hit := reviewer.check(ctx, "alice", "backend", "uname -n"); !safe || !hit {
 		t.Fatal("busy fallback's full approval was not cached")
