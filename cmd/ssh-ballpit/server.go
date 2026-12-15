@@ -182,15 +182,18 @@ type gatewaySession struct {
 	reviewer          *approvalReviewer
 }
 
+func isSFTPRequest(req *ssh.Request) bool {
+	if req.Type != "subsystem" {
+		return false
+	}
+	var payload struct{ Name string }
+	return ssh.Unmarshal(req.Payload, &payload) == nil && payload.Name == "sftp"
+}
+
 func (s gatewaySession) handle(ctx context.Context, ch ssh.Channel, requests <-chan *ssh.Request, startSFTP func()) {
 	defer ch.Close()
 	for req := range requests {
-		if req.Type == "subsystem" && s.config.SFTP.Enabled {
-			var payload struct{ Name string }
-			if ssh.Unmarshal(req.Payload, &payload) != nil || payload.Name != "sftp" {
-				req.Reply(false, nil)
-				continue
-			}
+		if s.config.SFTP.Enabled && isSFTPRequest(req) {
 			if startSFTP != nil {
 				startSFTP()
 			}

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"sync"
 
 	"golang.org/x/crypto/ssh"
@@ -365,8 +366,9 @@ func (r *sftpRelay) readChunks(ctx context.Context, id uint32, handle string, of
 			}
 			return reply, nil
 		}
+		// validSFTPResponse checked the four-byte string length against the payload.
 		chunk := reply.data[4:]
-		if len(chunk) == 0 || uint64(len(chunk)) > ^uint64(0)-offset {
+		if len(chunk) == 0 || uint64(len(chunk)) > math.MaxUint64-offset {
 			return sftpError(id, sftpFailure), nil
 		}
 		data = append(data, chunk...)

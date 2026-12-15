@@ -103,7 +103,7 @@ func TestSFTPReadOnlyAndHandles(t *testing.T) {
 		if handle == "backend-private" {
 			t.Fatal("backend handle exposed")
 		}
-		response, err = r.request(ctx, testOpen(3, "/shared/other", 1))
+		response, err = r.request(ctx, testOpen(3, "/shared/other", sftpOpenRead))
 		if err != nil || testStatus(response) != sftpFailure {
 			t.Fatal("handle cap not enforced")
 		}
@@ -352,6 +352,7 @@ func TestOpenSSHSCPDownloads(t *testing.T) {
 }
 
 func TestSFTPDeadlineAndUnsupportedExtensions(t *testing.T) {
+	logs := captureLogs(t)
 	address, key, known, config := startSFTPTestGateway(t, SFTPConfig{Enabled: true, BackendSubsystem: "sftp-readonly", SessionSeconds: 3})
 	data, _ := os.ReadFile(key)
 	signer, err := ssh.ParsePrivateKey(data)
@@ -373,6 +374,15 @@ func TestSFTPDeadlineAndUnsupportedExtensions(t *testing.T) {
 	}
 	defer ch.Close()
 	go ssh.DiscardRequests(requests)
+	for _, payload := range [][]byte{nil, ssh.Marshal(struct{ Name string }{"private-subsystem"})} {
+		if ok, err := ch.SendRequest("subsystem", true, payload); err != nil || ok {
+			t.Fatalf("invalid subsystem: got (%t, %v), want (false, nil)", ok, err)
+		}
+	}
+	rejectionLogs := logs.String()
+	if strings.Count(rejectionLogs, "unsupported_session_request") != 2 || strings.Contains(rejectionLogs, "private-subsystem") {
+		t.Fatal("expected two redacted subsystem rejection logs")
+	}
 	ok, err := ch.SendRequest("subsystem", true, ssh.Marshal(struct{ Name string }{"sftp"}))
 	if err != nil || !ok {
 		t.Fatal("subsystem rejected", err)
@@ -629,7 +639,7 @@ func TestSFTPReviewDisconnectAndExec(t *testing.T) {
 }
 
 func TestSFTPFailedCloseEndsSession(t *testing.T) {
-	backend := &sftpTestBackend{respond: func(p sftpPacket) sftpPacket { return sftpError(p.id, 4) }}
+	backend := &sftpTestBackend{respond: func(p sftpPacket) sftpPacket { return sftpError(p.id, sftpFailure) }}
 	relay := sftpRelay{backend: backend, handles: map[string]sftpOpenHandle{"frontend": {backend: "backend"}}}
 	if _, err := relay.request(context.Background(), sftpPacket{kind: sftpClose, id: 1, data: sftpString("frontend")}); err == nil {
 		t.Fatal("continued after ambiguous backend close")
