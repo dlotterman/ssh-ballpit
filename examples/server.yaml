@@ -26,6 +26,7 @@ users:
 # tier1:
 #   mode: shadow  # off | shadow | enforce
 #   scope: all  # diagnostics (default) | all; both limit commands to 1024 bytes
+#   # Each HTTPS member can also specify key_env or key_file.
 #   timeout_ms: 2000
 #   max_concurrent: 1
 #   members:

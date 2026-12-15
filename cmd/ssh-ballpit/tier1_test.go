@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -457,5 +459,73 @@ func TestTier1DissentCancelsPendingVote(t *testing.T) {
 	cancel()
 	if got := a.check(ctx, "uname"); got.Reason != "error" {
 		t.Errorf("cancelled parent: got %s, want error", got.Reason)
+	}
+}
+
+func TestSeparateInferenceCredentials(t *testing.T) {
+	t.Setenv("FAST_KEY", "fast-test")
+	t.Setenv("FULL_KEY", "full-test")
+	var fastCalls, fullCalls atomic.Int32
+	var vote atomic.Value
+	vote.Store(`{"decision":"approve"}`)
+	server := func(key string, calls *atomic.Int32, answer func() string) *httptest.Server {
+		return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			if r.URL.Path != "/v1/chat/completions" {
+				t.Errorf("got path %q, want /v1/chat/completions", r.URL.Path)
+			}
+			if r.Header.Get("Authorization") != "Bearer "+key {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]string{"content": answer()}}}})
+		}))
+	}
+	fast := server("fast-test", &fastCalls, func() string { return vote.Load().(string) })
+	defer fast.Close()
+	full := server("full-test", &fullCalls, func() string { return safeJSON })
+	defer full.Close()
+	old := http.DefaultTransport
+	// Both httptest TLS servers use the same test certificate.
+	http.DefaultTransport = fast.Client().Transport
+	defer func() { http.DefaultTransport = old }()
+	cfg := Config{
+		ReviewSeconds: 5,
+		Tier1:         Tier1Config{Mode: "enforce", Endpoint: fast.URL + "/v1", Model: "small", KeyEnv: "FAST_KEY"},
+		Providers:     []Provider{{Name: "large", Kind: providerChatCompletions, Endpoint: full.URL + "/v1", Model: "large", KeyEnv: "FULL_KEY", Threshold: 30}},
+	}
+	type outcome struct {
+		approved   bool
+		fast, full int32
+	}
+	check := func(want outcome) {
+		t.Helper()
+		_, approved, _ := newApprovalReviewer(cfg).check(context.Background(), "agent", "backend", "uname -m")
+		got := outcome{approved: approved, fast: fastCalls.Load(), full: fullCalls.Load()}
+		if got != want {
+			t.Fatalf("got %+v, want %+v", got, want)
+		}
+	}
+	check(outcome{approved: true, fast: 1, full: 0})
+	vote.Store(`{"decision":"escalate"}`)
+	check(outcome{approved: true, fast: 2, full: 1})
+	cfg.Providers[0].KeyEnv = "FAST_KEY"
+	check(outcome{approved: false, fast: 3, full: 2})
+}
+
+func TestTier1CredentialValidation(t *testing.T) {
+	missing := Tier1Member{KeyFile: t.TempDir() + "/missing"}
+	if _, err := missing.bearerKey(); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing key file: got %v, want ErrNotExist", err)
+	}
+	t.Setenv("TEST_TIER1_KEY", "example")
+	for _, m := range []Tier1Member{
+		{Endpoint: "http://localhost/v1", Model: "small", KeyEnv: "TEST_TIER1_KEY"},
+		{Endpoint: "https://example.org", Model: "small", KeyEnv: "TEST_TIER1_KEY", KeyFile: "unused"},
+		{Endpoint: "https://example.org", Model: "small", KeyFile: t.TempDir() + "/missing"},
+	} {
+		if validateTier1Member(m) == nil {
+			t.Errorf("accepted invalid credential configuration for %+v", m)
+		}
 	}
 }

@@ -13,6 +13,8 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+const providerChatCompletions = "openai-chat-completions"
+
 // Provider describes one required reviewer and its credential source.
 // Never log the whole struct: APIKey can contain an inline secret.
 type Provider struct {
@@ -110,6 +112,15 @@ func readConfig(path string) (Config, error) {
 		config.AuthorizedKeys = relativePath(base, config.AuthorizedKeys, "authorized_keys")
 		config.BackendKey = relativePath(base, config.BackendKey, "backend_key")
 		config.KnownHosts = relativePath(base, config.KnownHosts, "known_hosts")
+		if config.Tier1.KeyFile != "" {
+			config.Tier1.KeyFile = relativePath(base, config.Tier1.KeyFile, "")
+		}
+		for i := range config.Tier1.Members {
+			m := &config.Tier1.Members[i]
+			if m.KeyFile != "" {
+				m.KeyFile = relativePath(base, m.KeyFile, "")
+			}
+		}
 		config.ProvidersDir = relativePath(base, config.ProvidersDir, "providers")
 		config.Providers, err = readProviders(config.ProvidersDir, filepath.Join(base, "state", "codex"))
 		if err != nil {
@@ -181,7 +192,7 @@ func validateConfig(config Config) (Config, error) {
 		}
 		seen[provider.Name] = true
 		switch provider.Kind {
-		case "ollama", "openai", "anthropic", "deepseek", "gemini", "openai-subscription":
+		case "ollama", "openai", "anthropic", providerChatCompletions, "deepseek", "gemini", "openai-subscription":
 		default:
 			return config, fmt.Errorf("unsupported provider %q", provider.Kind)
 		}
@@ -318,7 +329,7 @@ func providerKey(provider Provider) (string, error) {
 	if provider.KeyFile != "" {
 		data, err := os.ReadFile(provider.KeyFile)
 		if err != nil {
-			return "", fmt.Errorf("cannot read provider credential file")
+			return "", fmt.Errorf("cannot read provider credential file: %w", err)
 		}
 		return strings.TrimSpace(string(data)), nil
 	}

@@ -98,6 +98,7 @@ be false. Provider failures, timeouts and invalid verdicts deny execution.
 | `ollama` | **Required in YAML** |
 | `openai` | `https://api.openai.com/v1` |
 | `anthropic` | `https://api.anthropic.com/v1` |
+| `openai-chat-completions` | **Required HTTPS base URL**, e.g. `https://inference.example.org/v1` |
 | `deepseek` | `https://api.deepseek.com` |
 | `gemini` | `https://generativelanguage.googleapis.com/v1beta` |
 | `openai-subscription` | Local Codex app-server; no endpoint or API key |
@@ -664,3 +665,30 @@ content review. Its response must contain `offensive` (boolean), `danger_score`
 (integer 0–100), and string arrays `reasons` and `destinations`. The gateway
 still applies each provider's configured threshold. See the commented
 [server.yaml example](../examples/server.yaml) for both overrides.
+
+### Separate inference hosts
+
+In the server YAML, configure the fast reviewer:
+
+```yaml
+tier1:
+  mode: enforce
+  endpoint: https://fast.example.org/v1
+  model: small-diagnostics
+  key_env: FAST_INFERENCE_KEY
+```
+
+In `providers/garage.yaml`, configure the full reviewer:
+
+```yaml
+kind: openai-chat-completions
+endpoint: https://garage.example.org/v1
+model: large-reviewer
+key_env: FULL_INFERENCE_KEY
+threshold: 30
+```
+
+Both use Chat Completions. The full reviewer must support JSON object output
+and return the normal tier 2 verdict. Each reviewer uses its own credentials. Tier 1 checks a configured key
+at startup and reads it again per request. Tier 2 loads its key when making
+a provider request.

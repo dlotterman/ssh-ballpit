@@ -16,7 +16,7 @@ func TestProviderAdapters(t *testing.T) {
 	// Substitute the trusted test server's transport only for these sequential tests.
 	old := http.DefaultTransport
 	defer func() { http.DefaultTransport = old }()
-	for _, kind := range []string{"openai", "anthropic", "deepseek", "gemini", "ollama"} {
+	for _, kind := range []string{"openai", "anthropic", providerChatCompletions, "deepseek", "gemini", "ollama"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Setenv("TEST_API_KEY", "test-credential")
 			const customPrompt = "trusted test prompt: {{.Default}}"
@@ -40,9 +40,9 @@ func TestProviderAdapters(t *testing.T) {
 						t.Error("bad Anthropic request")
 					}
 					body = map[string]any{"stop_reason": "end_turn", "content": []any{map[string]string{"type": "text", "text": safeJSON}}}
-				case "deepseek":
+				case "deepseek", providerChatCompletions:
 					if r.URL.Path != "/chat/completions" || r.Header.Get("Authorization") != "Bearer test-credential" {
-						t.Error("bad DeepSeek request")
+						t.Errorf("bad %s Chat Completions request", kind)
 					}
 					body = map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]string{"content": safeJSON}}}}
 				case "gemini":
@@ -65,7 +65,7 @@ func TestProviderAdapters(t *testing.T) {
 				case "anthropic":
 					payloadText = input["messages"].([]any)[0].(map[string]any)["content"].(string)
 					systemPrompt = input["system"].(string)
-				case "deepseek":
+				case "deepseek", providerChatCompletions:
 					payloadText = input["messages"].([]any)[1].(map[string]any)["content"].(string)
 					systemPrompt = input["messages"].([]any)[0].(map[string]any)["content"].(string)
 				case "gemini":
