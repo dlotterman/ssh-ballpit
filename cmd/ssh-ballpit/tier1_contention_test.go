@@ -67,12 +67,12 @@ func TestBusyFallbackCachesOnlyFullApproval(t *testing.T) {
 		t.Fatalf("first decision %+v, want approved cache miss", got)
 	}
 	if _, safe, hit := reviewer.check(ctx, "alice", "backend", "uname -n"); !safe || !hit {
-		t.Fatal("busy fallback's full approval was not cached")
+		t.Fatalf("busy fallback: got safe=%t hit=%t, want true, true", safe, hit)
 	}
 	if _, safe, hit := reviewer.check(ctx, "alice", "backend", "uname -m"); !safe || hit {
-		t.Fatal("expected a fresh tier 1 decision after slot release")
+		t.Fatalf("after slot release: got safe=%t hit=%t, want true, false", safe, hit)
 	}
 	if smallCalls.Load() != 2 || fullCalls.Load() != 1 {
-		t.Fatalf("tier 1 calls=%d, full reviews=%d", smallCalls.Load(), fullCalls.Load())
+		t.Fatalf("got tier1 calls=%d, full calls=%d, want 2, 1", smallCalls.Load(), fullCalls.Load())
 	}
 }
