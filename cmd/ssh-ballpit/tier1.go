@@ -190,7 +190,7 @@ func (m Tier1Member) bearerKey() (string, error) {
 	}
 	key, err := providerKey(Provider{KeyFile: m.KeyFile, KeyEnv: m.KeyEnv})
 	if err != nil {
-		return "", fmt.Errorf("tier1 key_file %q: %w", m.KeyFile, err)
+		return "", fmt.Errorf("tier1: %w", err)
 	}
 	key = strings.TrimSpace(key)
 	if key == "" {

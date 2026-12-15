@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -470,7 +472,7 @@ func TestSeparateInferenceCredentials(t *testing.T) {
 		return httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			calls.Add(1)
 			if r.URL.Path != "/v1/chat/completions" {
-				t.Error("unexpected path")
+				t.Errorf("got path %q, want /v1/chat/completions", r.URL.Path)
 			}
 			if r.Header.Get("Authorization") != "Bearer "+key {
 				w.WriteHeader(http.StatusUnauthorized)
@@ -492,21 +494,30 @@ func TestSeparateInferenceCredentials(t *testing.T) {
 		Tier1:         Tier1Config{Mode: "enforce", Endpoint: fast.URL + "/v1", Model: "small", KeyEnv: "FAST_KEY"},
 		Providers:     []Provider{{Name: "large", Kind: providerChatCompletions, Endpoint: full.URL + "/v1", Model: "large", KeyEnv: "FULL_KEY", Threshold: 30}},
 	}
-	check := func(want bool, nFast, nFull int32) {
+	type outcome struct {
+		approved   bool
+		fast, full int32
+	}
+	check := func(want outcome) {
 		t.Helper()
 		_, approved, _ := newApprovalReviewer(cfg).check(context.Background(), "agent", "backend", "uname -m")
-		if approved != want || fastCalls.Load() != nFast || fullCalls.Load() != nFull {
-			t.Fatalf("approved=%v fast=%d full=%d; want %v, %d, %d", approved, fastCalls.Load(), fullCalls.Load(), want, nFast, nFull)
+		got := outcome{approved: approved, fast: fastCalls.Load(), full: fullCalls.Load()}
+		if got != want {
+			t.Fatalf("got %+v, want %+v", got, want)
 		}
 	}
-	check(true, 1, 0)
+	check(outcome{approved: true, fast: 1, full: 0})
 	vote.Store(`{"decision":"escalate"}`)
-	check(true, 2, 1)
+	check(outcome{approved: true, fast: 2, full: 1})
 	cfg.Providers[0].KeyEnv = "FAST_KEY"
-	check(false, 3, 2)
+	check(outcome{approved: false, fast: 3, full: 2})
 }
 
 func TestTier1CredentialValidation(t *testing.T) {
+	missing := Tier1Member{KeyFile: t.TempDir() + "/missing"}
+	if _, err := missing.bearerKey(); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("missing key file: got %v, want ErrNotExist", err)
+	}
 	t.Setenv("TEST_TIER1_KEY", "example")
 	for _, m := range []Tier1Member{
 		{Endpoint: "http://localhost/v1", Model: "small", KeyEnv: "TEST_TIER1_KEY"},

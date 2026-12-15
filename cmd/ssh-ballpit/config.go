@@ -329,7 +329,7 @@ func providerKey(provider Provider) (string, error) {
 	if provider.KeyFile != "" {
 		data, err := os.ReadFile(provider.KeyFile)
 		if err != nil {
-			return "", fmt.Errorf("cannot read provider credential file")
+			return "", fmt.Errorf("cannot read provider credential file: %w", err)
 		}
 		return strings.TrimSpace(string(data)), nil
 	}
