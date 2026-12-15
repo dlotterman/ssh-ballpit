@@ -110,6 +110,15 @@ func readConfig(path string) (Config, error) {
 		config.AuthorizedKeys = relativePath(base, config.AuthorizedKeys, "authorized_keys")
 		config.BackendKey = relativePath(base, config.BackendKey, "backend_key")
 		config.KnownHosts = relativePath(base, config.KnownHosts, "known_hosts")
+		if config.Tier1.KeyFile != "" {
+			config.Tier1.KeyFile = relativePath(base, config.Tier1.KeyFile, "")
+		}
+		for i := range config.Tier1.Members {
+			m := &config.Tier1.Members[i]
+			if m.KeyFile != "" {
+				m.KeyFile = relativePath(base, m.KeyFile, "")
+			}
+		}
 		config.ProvidersDir = relativePath(base, config.ProvidersDir, "providers")
 		config.Providers, err = readProviders(config.ProvidersDir, filepath.Join(base, "state", "codex"))
 		if err != nil {
@@ -181,7 +190,7 @@ func validateConfig(config Config) (Config, error) {
 		}
 		seen[provider.Name] = true
 		switch provider.Kind {
-		case "ollama", "openai", "anthropic", "deepseek", "gemini", "openai-subscription":
+		case "ollama", "openai", "anthropic", "openai-chat-completions", "deepseek", "gemini", "openai-subscription":
 		default:
 			return config, fmt.Errorf("unsupported provider %q", provider.Kind)
 		}

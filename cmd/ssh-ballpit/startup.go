@@ -22,7 +22,13 @@ func logStartupConfig(config Config) {
 		"tier1_prompt_override", config.PromptTemplates.Tier1 != nil,
 		"tier2_prompt_override", config.PromptTemplates.Tier2 != nil)
 	for _, member := range config.Tier1.members() {
-		slog.Info("startup tier1 member configuration", "model", member.Model, "endpoint_origin", endpointOrigin(member.Endpoint))
+		source := "none"
+		if member.KeyFile != "" {
+			source = "file"
+		} else if member.KeyEnv != "" {
+			source = "environment"
+		}
+		slog.Info("startup tier1 member configuration", "model", member.Model, "endpoint_origin", endpointOrigin(member.Endpoint), "credential_source", source, "key_file", member.KeyFile, "key_env", member.KeyEnv)
 	}
 	slog.Info("startup approval cache configuration", "max_entries", config.ApprovalCacheEntries,
 		"enabled", config.ApprovalCacheEntries >= 0, "storage", "memory", "cleared_on_restart", true)

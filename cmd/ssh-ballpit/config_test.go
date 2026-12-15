@@ -134,3 +134,42 @@ func TestSSHKeyRoleNames(t *testing.T) {
 		t.Fatal("ambiguous backend identity accepted")
 	}
 }
+
+func TestTier1YAMLCredentialSources(t *testing.T) {
+	path := yamlFixture(t, "kind: ollama\nendpoint: http://localhost\nmodel: local\nthreshold: 30\n")
+	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "fast.key"), []byte("fast-token\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAST_ENV", "  fast-token\n")
+	t.Setenv("EMPTY_FAST", " \n")
+	t.Setenv("MULTILINE_FAST", "first\nsecond")
+	for _, tc := range []struct {
+		name, settings string
+		valid          bool
+	}{
+		{"top file", "  endpoint: https://host/v1\n  model: x\n  key_file: fast.key", true},
+		{"environment", "  endpoint: https://host/v1\n  model: x\n  key_env: FAST_ENV", true},
+		{"member file", "  members: [{endpoint: https://host/v1, model: x, key_file: fast.key}]", true},
+		{"member missing", "  members: [{endpoint: https://host/v1, model: x, key_file: missing}]", false},
+		{"empty", "  endpoint: https://host/v1\n  model: x\n  key_env: EMPTY_FAST", false},
+		{"multiline", "  endpoint: https://host/v1\n  model: x\n  key_env: MULTILINE_FAST", false},
+		{"mixed file", "  members: [{endpoint: https://host/v1, model: x}]\n  key_file: fast.key", false},
+		{"mixed env", "  members: [{endpoint: https://host/v1, model: x}]\n  key_env: FAST_ENV", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := os.WriteFile(path, []byte("tier1:\n  mode: enforce\n"+tc.settings+"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			c, err := readConfig(path)
+			if (err == nil) != tc.valid {
+				t.Fatalf("readConfig error=%v, want valid=%v", err, tc.valid)
+			}
+			if tc.valid {
+				key, err := c.Tier1.members()[0].bearerKey()
+				if err != nil || key != "fast-token" {
+					t.Fatal("failed to resolve expected credential")
+				}
+			}
+		})
+	}
+}

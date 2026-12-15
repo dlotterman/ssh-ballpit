@@ -28,10 +28,15 @@ tier1:
 
 The endpoint implements `/chat/completions`, schema-constrained JSON and
 `chat_template_kwargs.enable_thinking=false` (tested with llama.cpp). This is
-separate from the existing `openai` adapter, which uses `/responses`. There is
-no credential configuration for this endpoint. Remote endpoints require HTTPS
-with a trusted certificate. Plain HTTP is accepted for loopback addresses and
-localhost, including SSH tunnels.
+separate from the existing `openai` adapter, which uses `/responses`.
+Set either `key_file` or `key_env` on the endpoint or on each jury member.
+Relative key files resolve against the server YAML directory. Legacy JSON
+resolves relative paths against the daemon's working directory.
+
+Bearer credentials require trusted HTTPS, including on loopback or through
+an SSH tunnel. Credential-free endpoints may use loopback HTTP. A missing
+configured credential fails startup. Remote endpoints always require HTTPS.
+
 The supplied server binds only to host
 loopback. If ballpit runs in a container, its loopback must reach the server or
 tunnel, for example through the existing host-network deployment.
@@ -189,3 +194,13 @@ Start in shadow mode. Measure actual tier1 approval coverage after existing
 rules/cache, false approvals against human labels, full-provider calls saved,
 and end-to-end latency including escalations. The supplied 18 examples are not
 a security evaluation or a production-readiness threshold.
+
+### Live check with one engine serving both tiers
+
+In an SSH integration run, both reviewers used the same authenticated HTTPS
+Chat Completions endpoint and Gemma-4-E4B-it-GGUF model. With tier 1 in
+enforce mode, `uname -r` executed with one tier 2 skip. The diagnostic gate
+sent `id -u` to the full reviewer. Its JSON verdict passed the configured
+threshold and the command executed. Gateway counters recorded one full review
+approval and zero provider errors. This run used the operator's mounted key;
+the separate-key routing cases use two HTTPS servers in the Go tests.

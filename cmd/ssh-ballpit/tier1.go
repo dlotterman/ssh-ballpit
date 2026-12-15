@@ -21,12 +21,16 @@ import (
 
 // Tier1Member describes a jury member identified by its endpoint and model.
 type Tier1Member struct {
+	KeyFile  string `json:"key_file,omitempty" yaml:"key_file,omitempty"`
+	KeyEnv   string `json:"key_env,omitempty" yaml:"key_env,omitempty"`
 	Endpoint string `json:"endpoint" yaml:"endpoint"`
 	Model    string `json:"model" yaml:"model"`
 }
 
 // Tier1Config controls the first review tier and its resource limits.
 type Tier1Config struct {
+	KeyFile       string        `json:"key_file,omitempty" yaml:"key_file,omitempty"`
+	KeyEnv        string        `json:"key_env,omitempty" yaml:"key_env,omitempty"`
 	Scope         string        `json:"scope" yaml:"scope"`
 	Members       []Tier1Member `json:"members,omitempty" yaml:"members,omitempty"`
 	systemPrompt  string
@@ -62,7 +66,7 @@ Return exactly {"decision":"approve"} or {"decision":"escalate"}. No explanation
 
 func (c Tier1Config) members() []Tier1Member {
 	if c.Members == nil && c.Endpoint != "" {
-		return []Tier1Member{{Endpoint: c.Endpoint, Model: c.Model}}
+		return []Tier1Member{{Endpoint: c.Endpoint, Model: c.Model, KeyEnv: c.KeyEnv, KeyFile: c.KeyFile}}
 	}
 	return c.Members
 }
@@ -114,24 +118,25 @@ func validateTier1(c *Tier1Config, reviewSeconds int) error {
 		return errors.New("invalid tier1 resource limits")
 	}
 	if c.Members != nil {
-		if len(c.Members) == 0 || len(c.Members) > 16 || c.Endpoint != "" || c.Model != "" {
-			return errors.New("tier1.members requires 1 to 16 members and replaces endpoint/model")
+		if len(c.Members) == 0 || len(c.Members) > 16 || c.Endpoint != "" || c.Model != "" || c.KeyEnv != "" || c.KeyFile != "" {
+			return errors.New("tier1.members requires 1 to 16 members and replaces top-level endpoint, model, key_env and key_file")
 		}
-		seen := map[Tier1Member]bool{}
+		seen := map[[2]string]bool{}
 		for _, m := range c.Members {
 			// Match the base URL used to construct the chat/completions request.
 			m.Endpoint = strings.TrimRight(m.Endpoint, "/")
-			if seen[m] {
+			identity := [2]string{m.Endpoint, m.Model}
+			if seen[identity] {
 				return errors.New("duplicate tier1 jury member")
 			}
-			seen[m] = true
+			seen[identity] = true
 			if err := validateTier1Member(m); err != nil {
 				return err
 			}
 		}
 	}
-	if c.Members == nil && (c.Mode != tier1Off || c.Endpoint != "" || c.Model != "") {
-		if err := validateTier1Member(Tier1Member{Endpoint: c.Endpoint, Model: c.Model}); err != nil {
+	if c.Members == nil && (c.Mode != tier1Off || c.Endpoint != "" || c.Model != "" || c.KeyEnv != "" || c.KeyFile != "") {
+		if err := validateTier1Member(Tier1Member{Endpoint: c.Endpoint, Model: c.Model, KeyEnv: c.KeyEnv, KeyFile: c.KeyFile}); err != nil {
 			return err
 		}
 	}
@@ -149,6 +154,17 @@ func validateTier1Member(m Tier1Member) error {
 	if u.User != nil || u.ForceQuery || u.RawQuery != "" || strings.Contains(m.Endpoint, "#") {
 		return errors.New("tier1 endpoints cannot contain credentials, query or fragment")
 	}
+	if m.KeyFile != "" || m.KeyEnv != "" {
+		if u.Scheme != "https" {
+			return errors.New("authenticated tier1 endpoints require HTTPS")
+		}
+		if m.KeyFile != "" && m.KeyEnv != "" {
+			return errors.New("choose only one tier1 key_file or key_env")
+		}
+		if _, err := m.bearerKey(); err != nil {
+			return err
+		}
+	}
 	if u.Scheme == "https" {
 		return nil
 	}
@@ -157,6 +173,18 @@ func validateTier1Member(m Tier1Member) error {
 		return nil
 	}
 	return errors.New("tier1 endpoints require HTTPS or loopback HTTP")
+}
+
+func (m Tier1Member) bearerKey() (string, error) {
+	if m.KeyFile == "" && m.KeyEnv == "" {
+		return "", nil
+	}
+	key, err := providerKey(Provider{KeyFile: m.KeyFile, KeyEnv: m.KeyEnv})
+	key = strings.TrimSpace(key)
+	if err != nil || key == "" || strings.ContainsAny(key, "\r\n") {
+		return "", fmt.Errorf("tier1 credential unavailable for %s", endpointOrigin(m.Endpoint))
+	}
+	return key, nil
 }
 
 func newTier1Approver(c Tier1Config) *tier1Approver {
@@ -374,6 +402,13 @@ func askTier1(ctx context.Context, member Tier1Member, prompt, command string) (
 		return "", errors.New("tier1 request setup failed")
 	}
 	req.Header.Set("Content-Type", "application/json")
+	key, err := member.bearerKey()
+	if err != nil {
+		return "", err
+	}
+	if key != "" {
+		req.Header.Set("Authorization", "Bearer "+key)
+	}
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {

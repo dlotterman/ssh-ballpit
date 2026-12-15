@@ -68,7 +68,7 @@ func askWithDiagnostics(ctx context.Context, provider Provider, user, command st
 			"format":   verdictSchema(),
 			"options":  map[string]any{"temperature": 0},
 		}
-	case "deepseek":
+	case "deepseek", "openai-chat-completions":
 		endpoint += "/chat/completions"
 		body = map[string]any{
 			"model":           provider.Model,
@@ -229,7 +229,7 @@ func providerAnswer(kind string, data []byte) (string, error) {
 			return "", fmt.Errorf("incomplete provider response")
 		}
 		answer = envelope.Message.Content
-	case "deepseek":
+	case "deepseek", "openai-chat-completions":
 		if len(envelope.Choices) == 1 && envelope.Choices[0].FinishReason == "stop" {
 			answer = envelope.Choices[0].Message.Content
 		}
