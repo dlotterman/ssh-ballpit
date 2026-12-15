@@ -165,6 +165,9 @@ The compiled CLI also approved the eligible compound diagnostic through the
 live GPU endpoint, while `free -s 1` escalated and denied when the deliberately
 unavailable tier2 reviewer could not answer. No reviewed commands were executed.
 
+The [December trials](tier1/trials-2026-12.md) support keeping the shipped
+diagnostic prompt and decision-object format for the tested fixtures.
+
 ## GPU in krun
 
 The optional [experimental build](../scripts/tier1/krun-gpu/README.md) stages a
