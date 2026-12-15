@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -114,20 +115,29 @@ func handleConnection(ctx context.Context, config Config, conn net.Conn, sshConf
 			"authorized_key", s.Permissions.Extensions["authorized_key"])
 	}
 	defer s.Close()
-	conn.SetDeadline(time.Now().Add(time.Duration(config.SessionSeconds) * time.Second))
-	sessionCtx, cancel := context.WithTimeout(ctx, time.Duration(config.SessionSeconds)*time.Second)
-	defer cancel()
+	sessionDeadline := time.Now().Add(time.Duration(config.SessionSeconds) * time.Second)
+	conn.SetDeadline(sessionDeadline)
+	sessionCtx, cancel := context.WithCancelCause(ctx)
+	sessionTimer := time.AfterFunc(time.Duration(config.SessionSeconds)*time.Second, func() { cancel(context.DeadlineExceeded) })
+	defer sessionTimer.Stop()
+	defer cancel(nil)
 	go func() {
-		s.Wait()
-		cancel()
+		err := s.Wait()
+		var timeout net.Error
+		if errors.As(err, &timeout) && timeout.Timeout() {
+			cancel(context.DeadlineExceeded)
+			return
+		}
+		cancel(nil)
 	}()
 	go ssh.DiscardRequests(reqs)
 	used := false
+	sftpSession := false
 	for ch := range chans {
 		if ch.ChannelType() != "session" || used {
 			config.metrics.protocolRejections.WithLabelValues("channel").Inc()
-			logger.Warn("ssh channel rejected", "channel_type", ch.ChannelType(), "reason", "only_one_exec_session_allowed")
-			ch.Reject(ssh.Prohibited, "only one command session is supported")
+			logger.Warn("ssh channel rejected", "channel_type", ch.ChannelType(), "reason", "only_one_session_allowed")
+			ch.Reject(ssh.Prohibited, "only one session is supported")
 			continue
 		}
 		used = true
@@ -136,7 +146,24 @@ func handleConnection(ctx context.Context, config Config, conn net.Conn, sshConf
 			logger.Warn("ssh channel accept failed", "reason", connectionReason(err))
 			continue
 		}
-		handleSession(sessionCtx, config, s.User(), s.Permissions.Extensions["backend_user"], channel, requests, identity, verify, logger, reviewer)
+		session := gatewaySession{config: config, user: s.User(), backendUser: s.Permissions.Extensions["backend_user"], identity: identity, verify: verify, logger: logger, reviewer: reviewer}
+		session.handle(sessionCtx, channel, requests, func() {
+			sftpSession = true
+			sessionTimer.Reset(time.Duration(config.SFTP.SessionSeconds) * time.Second)
+			sessionDeadline = time.Now().Add(time.Duration(config.SFTP.SessionSeconds) * time.Second)
+			conn.SetDeadline(sessionDeadline)
+		})
+		if sftpSession {
+			// OpenSSH sends a transport disconnect after receiving the channel close.
+			// Closing TCP immediately races that write and can make a successful scp
+			// report "Broken pipe". Allow a bounded exchange, rejecting extra channels.
+			deadline := time.Now().Add(time.Second)
+			if sessionDeadline.Before(deadline) {
+				deadline = sessionDeadline
+			}
+			conn.SetDeadline(deadline)
+			continue
+		}
 		s.Close()
 	}
 }
@@ -146,23 +173,58 @@ func finish(ch ssh.Channel, code uint32) {
 	ch.Close()
 }
 
-func handleSession(ctx context.Context, config Config, user, backendUser string, ch ssh.Channel, requests <-chan *ssh.Request, identity ssh.Signer, verify ssh.HostKeyCallback, logger *slog.Logger, reviewer *approvalReviewer) {
+type gatewaySession struct {
+	config            Config
+	user, backendUser string
+	identity          ssh.Signer
+	verify            ssh.HostKeyCallback
+	logger            *slog.Logger
+	reviewer          *approvalReviewer
+}
+
+func isSFTPRequest(req *ssh.Request) bool {
+	if req.Type != "subsystem" {
+		return false
+	}
+	var payload struct{ Name string }
+	return ssh.Unmarshal(req.Payload, &payload) == nil && payload.Name == "sftp"
+}
+
+func (s gatewaySession) handle(ctx context.Context, ch ssh.Channel, requests <-chan *ssh.Request, startSFTP func()) {
 	defer ch.Close()
 	for req := range requests {
-		if req.Type != "exec" {
-			if config.metrics != nil {
-				config.metrics.protocolRejections.WithLabelValues("request").Inc()
+		if s.config.SFTP.Enabled && isSFTPRequest(req) {
+			if startSFTP != nil {
+				startSFTP()
 			}
-			logger.Warn("ssh request rejected", "request_type", req.Type, "reason", "only_exec_supported")
+			req.Reply(true, nil)
+			go func() {
+				for request := range requests {
+					request.Reply(false, nil)
+				}
+			}()
+			code := uint32(0)
+			if err := s.serveSFTP(ctx, ch); err != nil {
+				code = 255
+				s.logger.Warn("sftp session failed", "reason", connectionReason(err))
+			}
+			finish(ch, code)
+			return
+		}
+		if req.Type != "exec" {
+			if s.config.metrics != nil {
+				s.config.metrics.protocolRejections.WithLabelValues("request").Inc()
+			}
+			s.logger.Warn("ssh request rejected", "request_type", req.Type, "reason", "unsupported_session_request")
 			req.Reply(false, nil)
 			continue
 		}
 		var payload struct{ Command string }
 		if ssh.Unmarshal(req.Payload, &payload) != nil {
-			if config.metrics != nil {
-				config.metrics.protocolRejections.WithLabelValues("malformed_exec").Inc()
+			if s.config.metrics != nil {
+				s.config.metrics.protocolRejections.WithLabelValues("malformed_exec").Inc()
 			}
-			logger.Warn("ssh request rejected", "request_type", "exec", "reason", "malformed_exec_request")
+			s.logger.Warn("ssh request rejected", "request_type", "exec", "reason", "malformed_exec_request")
 			req.Reply(false, nil)
 			return
 		}
@@ -173,23 +235,23 @@ func handleSession(ctx context.Context, config Config, user, backendUser string,
 			}
 		}()
 		hash := fmt.Sprintf("%x", sha256.Sum256([]byte(payload.Command)))
-		logger = logger.With("backend_user", backendUser, "command_sha256", hash)
-		if config.LogCommands {
+		logger := s.logger.With("backend_user", s.backendUser, "command_sha256", hash)
+		if s.config.LogCommands {
 			logger = logger.With("command", payload.Command)
 			logger.Info("ssh command received")
 		}
-		source, safe, decisionErr := localCommandDecision(config, payload.Command)
+		source, safe, decisionErr := localCommandDecision(s.config, payload.Command)
 		if source != "" {
-			reviewer.remember(user, backendUser, payload.Command, safe, source)
+			s.reviewer.remember(s.user, s.backendUser, payload.Command, safe, source)
 			logger.Info("command policy", "source", source, "safe", safe)
 		}
 		if decisionErr != nil {
-			if config.metrics != nil {
+			if s.config.metrics != nil {
 				outcome := "static_denied"
 				if source == "blacklist" {
 					outcome = "blacklist_denied"
 				}
-				config.metrics.commands.WithLabelValues(outcome).Inc()
+				s.config.metrics.commands.WithLabelValues(outcome).Inc()
 			}
 			fmt.Fprintln(ch.Stderr(), "denied:", decisionErr)
 			logger.Info("denied", "reason", source)
@@ -199,7 +261,7 @@ func handleSession(ctx context.Context, config Config, user, backendUser string,
 		var results []Result
 		if source == "" {
 			var hit bool
-			results, safe, hit = reviewer.check(ctx, user, backendUser, payload.Command)
+			results, safe, hit = s.reviewer.check(ctx, s.user, s.backendUser, payload.Command)
 			logger.Info("approval cache", "hit", hit, "safe", safe)
 			if isTier1Approval(results, safe) {
 				source = "tier1"
@@ -214,8 +276,8 @@ func handleSession(ctx context.Context, config Config, user, backendUser string,
 			}
 		}
 		if !safe {
-			if config.metrics != nil {
-				config.metrics.commands.WithLabelValues("review_denied").Inc()
+			if s.config.metrics != nil {
+				s.config.metrics.commands.WithLabelValues("review_denied").Inc()
 			}
 			if hasDenyVerdict(results) {
 				fmt.Fprintln(ch.Stderr(), "denied: a reviewer denied the command")
@@ -226,26 +288,26 @@ func handleSession(ctx context.Context, config Config, user, backendUser string,
 			return
 		}
 		started := time.Now()
-		code, err := execute(ctx, config, backendUser, payload.Command, ch, ch.Stderr(), identity, verify)
-		if config.metrics != nil {
+		code, err := execute(ctx, s.config, s.backendUser, payload.Command, ch, ch.Stderr(), s.identity, s.verify)
+		if s.config.metrics != nil {
 			outcome := "success"
 			if err != nil {
 				outcome = "backend_error"
 			} else if code != 0 {
 				outcome = "nonzero_exit"
 			}
-			config.metrics.commands.WithLabelValues(outcome).Inc()
-			config.metrics.executionDuration.Observe(time.Since(started).Seconds())
+			s.config.metrics.commands.WithLabelValues(outcome).Inc()
+			s.config.metrics.executionDuration.Observe(time.Since(started).Seconds())
 		}
 		if err != nil {
 			fmt.Fprintln(ch.Stderr(), "execution failed: backend unavailable or session interrupted")
-			logger.Warn("backend failed", "backend", config.Backend, "reason", connectionReason(err), "error", err.Error())
+			logger.Warn("backend failed", "backend", s.config.Backend, "reason", connectionReason(err), "error", err.Error())
 		} else {
-			if config.LogCommands {
+			if s.config.LogCommands {
 				logger.Info("backend command finished", "exit_status", code)
 			}
-			if config.suggestions != nil && source == "" {
-				if err := config.suggestions.record(payload.Command); err != nil {
+			if s.config.suggestions != nil && source == "" {
+				if err := s.config.suggestions.record(payload.Command); err != nil {
 					logger.Warn("saving whitelist suggestion failed", "error", err)
 				}
 			}

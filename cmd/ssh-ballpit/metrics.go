@@ -14,9 +14,13 @@ import (
 )
 
 type daemonMetrics struct {
-	registry       *prometheus.Registry
-	tier1Decisions *prometheus.CounterVec
-	tier1Duration  prometheus.Histogram
+	registry                *prometheus.Registry
+	sftpBackendOpenFailures *prometheus.CounterVec
+	sftpOpens               *prometheus.CounterVec
+	sftpHandles             prometheus.Gauge
+	sftpBytes               prometheus.Counter
+	tier1Decisions          *prometheus.CounterVec
+	tier1Duration           prometheus.Histogram
 
 	connections          prometheus.Counter
 	connectionRejections prometheus.Counter
@@ -51,24 +55,28 @@ func newDaemonMetrics(config Config) *daemonMetrics {
 		return factory.NewGauge(prometheus.GaugeOpts{Namespace: "ssh_ballpit", Name: name, Help: help})
 	}
 	m := &daemonMetrics{
-		registry:             registry,
-		tier1Decisions:       vector("tier1_decisions_total", "Tier1 decisions and tier2 comparison; skipped means tier1 enforcement.", "mode", "decision", "reason", "tier2_outcome"),
-		tier1Duration:        factory.NewHistogram(prometheus.HistogramOpts{Namespace: "ssh_ballpit", Name: "tier1_duration_seconds", Help: "Tier1 eligibility and inference latency.", Buckets: []float64{.01, .1, .5, 1, 2, 5, 10, 30}}),
-		connections:          counter("connections_total", "Accepted TCP connections, including those rejected at capacity."),
-		connectionRejections: counter("connection_limit_rejections_total", "TCP connections rejected at the configured connection limit."),
-		handshakeFailures:    counter("handshake_failures_total", "SSH handshakes that failed outside daemon shutdown."),
-		hostKeyBypasses:      counter("backend_host_key_bypasses_total", "Backend SSH host-key trust failures bypassed in accept-all mode after signature verification."),
-		keyBypasses:          counter("key_authorization_bypasses_total", "Authenticated SSH connections using an otherwise unauthorized public key in accept-all mode."),
-		activeConnections:    gauge("connections_active", "Currently handled TCP connections, including SSH handshakes."),
-		cacheEntries:         gauge("approval_cache_entries", "Approvals currently stored in the in-memory cache."),
-		authentication:       vector("authentication_attempts_total", "SSH authentication results, excluding normal none-method discovery.", "result"),
-		keyRejections:        vector("public_key_rejections_total", "Rejected public-key offers; offers do not prove possession of the private key.", "reason"),
-		protocolRejections:   vector("protocol_rejections_total", "Unsupported or malformed SSH channels and requests.", "kind"),
-		commands:             vector("commands_total", "Completed command decisions and execution outcomes.", "outcome"),
-		cacheLookups:         vector("approval_cache_lookups_total", "Approval cache lookups, after static policy and command rules.", "result"),
-		reviews:              vector("reviews_total", "Logical provider reviews; retries count as one review.", "reviewer", "outcome"),
-		reviewDuration:       factory.NewHistogramVec(prometheus.HistogramOpts{Namespace: "ssh_ballpit", Name: "review_duration_seconds", Help: "Provider review latency including retries and subscription queue time.", Buckets: []float64{.1, .5, 1, 2, 5, 10, 30, 60, 120}}, []string{"reviewer"}),
-		executionDuration:    factory.NewHistogram(prometheus.HistogramOpts{Namespace: "ssh_ballpit", Name: "execution_duration_seconds", Help: "Backend connection and execution latency, including failures.", Buckets: []float64{.01, .1, .5, 1, 5, 10, 30, 60, 300}}),
+		registry:                registry,
+		sftpBackendOpenFailures: vector("sftp_backend_open_failures_total", "Backend file-open failure statuses.", "outcome"),
+		sftpOpens:               vector("sftp_opens_total", "Gateway file-open decisions.", "outcome"),
+		sftpHandles:             gauge("sftp_handles_active", "Active SFTP file and directory handles."),
+		sftpBytes:               counter("sftp_bytes_transferred_total", "File data bytes relayed from SFTP backends."),
+		tier1Decisions:          vector("tier1_decisions_total", "Tier1 decisions and tier2 comparison; skipped means tier1 enforcement.", "mode", "decision", "reason", "tier2_outcome"),
+		tier1Duration:           factory.NewHistogram(prometheus.HistogramOpts{Namespace: "ssh_ballpit", Name: "tier1_duration_seconds", Help: "Tier1 eligibility and inference latency.", Buckets: []float64{.01, .1, .5, 1, 2, 5, 10, 30}}),
+		connections:             counter("connections_total", "Accepted TCP connections, including those rejected at capacity."),
+		connectionRejections:    counter("connection_limit_rejections_total", "TCP connections rejected at the configured connection limit."),
+		handshakeFailures:       counter("handshake_failures_total", "SSH handshakes that failed outside daemon shutdown."),
+		hostKeyBypasses:         counter("backend_host_key_bypasses_total", "Backend SSH host-key trust failures bypassed in accept-all mode after signature verification."),
+		keyBypasses:             counter("key_authorization_bypasses_total", "Authenticated SSH connections using an otherwise unauthorized public key in accept-all mode."),
+		activeConnections:       gauge("connections_active", "Currently handled TCP connections, including SSH handshakes."),
+		cacheEntries:            gauge("approval_cache_entries", "Approvals currently stored in the in-memory cache."),
+		authentication:          vector("authentication_attempts_total", "SSH authentication results, excluding normal none-method discovery.", "result"),
+		keyRejections:           vector("public_key_rejections_total", "Rejected public-key offers; offers do not prove possession of the private key.", "reason"),
+		protocolRejections:      vector("protocol_rejections_total", "Unsupported or malformed SSH channels and requests.", "kind"),
+		commands:                vector("commands_total", "Completed command decisions and execution outcomes.", "outcome"),
+		cacheLookups:            vector("approval_cache_lookups_total", "Approval cache lookups, after static policy and command rules.", "result"),
+		reviews:                 vector("reviews_total", "Logical provider reviews; retries count as one review.", "reviewer", "outcome"),
+		reviewDuration:          factory.NewHistogramVec(prometheus.HistogramOpts{Namespace: "ssh_ballpit", Name: "review_duration_seconds", Help: "Provider review latency including retries and subscription queue time.", Buckets: []float64{.1, .5, 1, 2, 5, 10, 30, 60, 120}}, []string{"reviewer"}),
+		executionDuration:       factory.NewHistogram(prometheus.HistogramOpts{Namespace: "ssh_ballpit", Name: "execution_duration_seconds", Help: "Backend connection and execution latency, including failures.", Buckets: []float64{.01, .1, .5, 1, 5, 10, 30, 60, 300}}),
 	}
 	lab := gauge("accept_all_keys_enabled", "Whether client-key authorization and backend host-key trust checks may be bypassed (1 enabled, 0 disabled).")
 	if config.AcceptAllKeys {

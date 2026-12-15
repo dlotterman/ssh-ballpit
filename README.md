@@ -43,15 +43,18 @@ something.
 
 ```mermaid
 flowchart LR
-    agent["Agent"] -->|SSH command| gateway["ssh-ballpit<br/>Authenticate and check command rules"]
-    gateway <-->|Optional bounded tier1 review| local["Tier1 jury"]
-    gateway <-->|Escalation or tier1 disabled| reviewers["Configured tier2 reviewers"]
-    gateway -->|Approved| sshd["Local sshd<br/>Execute as mapped user"]
-    gateway -->|Denied| reject["Reject command"]
+    agent["Agent"] -->|SSH exec or opt-in SFTP| gateway["ssh-ballpit<br/>Authenticate and check rules"]
+    gateway <-->|Eligible commands| local["Optional tier1 jury"]
+    gateway <-->|Full command review or unmatched file open| reviewers["Tier2 providers"]
+    gateway -->|Approved command| sshd["Local sshd<br/>Execute as mapped user"]
+    gateway -->|Approved file open; metadata relayed| sftp["Read-only backend SFTP subsystem"]
+    gateway -->|Denied| reject["Reject request"]
 ```
 
 The [connection flow](docs/connection-flow.md) describes authentication, command
-decisions, execution and exit statuses in detail.
+decisions, execution and exit statuses in detail. Optional [read-only SCP/SFTP
+downloads](docs/sftp.md) apply file rules and model review to file opens while
+leaving filesystem operations and access permissions to the backend sshd.
 
 The optional [tier1 jury](docs/tier1.md) reviews commands first. In enforce
 mode, unanimous approval skips tier2. Tier1 defaults off. Shadow mode records
@@ -141,7 +144,8 @@ ssh -T -p 2222 alice@127.0.0.1 'uname -a'
 
 For unattended diagnostics, set the gateway port, frontend user and client
 identity in a dedicated SSH host alias. Use `ssh -T -o BatchMode=yes ALIAS 'uname -a'`
-with one exec request per connection. The backend gets EOF on stdin. If the client
+with one exec request per connection. Opt-in SFTP uses a separate session path
+for downloads. Ordinary exec gets EOF on backend stdin. If the client
 reports `Permission denied (publickey)`, check the client key and frontend user.
 If it reports `execution failed`, inspect the daemon's `backend failed` event
 for the failing stage before changing keys.

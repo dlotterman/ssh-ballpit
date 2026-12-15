@@ -49,6 +49,16 @@ Optional fields and defaults:
 | `max_connections` | `32` |
 | `approval_cache_entries` | `10000` (`-1` disables; `0` uses default) |
 
+### Optional SFTP downloads
+
+`sftp.enabled` defaults to false. When enabled, `sftp.backend_subsystem` must
+explicitly name an operator-configured read-only service. Other settings are
+`session_seconds` (1800), `max_handles` (64), `log_file_paths` (false),
+`review_context` (empty), and `whitelist`/`blacklist` with `paths` and `prefixes`
+lists. These rules describe remote path spellings, not local configuration files.
+They are accepted in both YAML and legacy JSON. See [SFTP downloads](sftp.md) for
+backend setup, precedence, danger scores, limits, and compatibility.
+
 ### SSH key paths
 
 The default paths in this table are relative to `server.yaml`. To migrate an existing YAML
@@ -178,9 +188,11 @@ replaced by device login; those tokens are not imported.
 
 ## Execution limits
 
-Only one exec session per SSH connection is accepted. Shells, PTYs, SFTP,
-forwarding and client environment requests are rejected. Backend stdin receives
-EOF; unreviewed client input is never forwarded. Shell substitutions, dynamic
+One exec or opt-in SFTP session per SSH connection is accepted. Shells, PTYs,
+forwarding, unsupported subsystems, and client environment requests are rejected.
+Ordinary exec backend stdin receives EOF; client input is never forwarded to
+commands. SFTP uses a separate bidirectional read-only protocol relay; see
+[SFTP downloads](sftp.md). Shell substitutions, dynamic
 executable names and common interpreter entry points are rejected before model
 review. Approved text passes unchanged to sshd. Stdout, stderr and exit status
 return to the client; denial uses 126 and backend failures use 255.
@@ -467,7 +479,11 @@ bound fails startup. An empty `metrics_listen` disables the endpoint.
 | `accept_all_keys_enabled` | Client and backend key lab mode: 1 enabled, 0 disabled |
 | `protocol_rejections_total` | `kind`: channel/request/malformed_exec |
 | `commands_total` | `outcome`: static_denied/blacklist_denied/review_denied/success/nonzero_exit/backend_error |
-| `reviews_total` | `reviewer`, `outcome`: approved/denied/error; retries count as one logical review |
+| `sftp_opens_total` | Gateway file-open decisions by outcome |
+| `sftp_backend_open_failures_total` | Backend file-open failure statuses by outcome |
+| `sftp_handles_active` | Active file and directory handles |
+| `sftp_bytes_transferred_total` | File data bytes relayed |
+| `reviews_total` | `reviewer`, `outcome`: approved/denied/error; includes command and file reviews; retries count as one logical review |
 | `review_duration_seconds` | Histogram by `reviewer`, including retries and subscription queue time |
 | `approval_cache_lookups_total` | `result`: hit/miss/disabled |
 | `approval_cache_entries` | Current number of cached approvals |
@@ -651,8 +667,9 @@ See [tier1 configuration](tier1.md) for an example and the diagnostic rules.
 
 ## Jury prompt templates
 
-Set `prompt_templates.tier1` and `prompt_templates.tier2` independently in
-server.yaml. Each accepts multiline system instructions. Omit a field to use
+Use `prompt_templates.tier1` and `prompt_templates.tier2` for command review.
+Use `prompt_templates.sftp` for download review by the full provider jury.
+Configure each independently in server.yaml. Each accepts multiline system instructions. Omit a field to use
 its built-in prompt, include `{{.Default}}` to extend it, or supply replacement
 text. This is the only substitution. Other opening double braces (including literal
 examples in a prompt) cause startup validation to fail. Commands and history are sent as separate

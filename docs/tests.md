@@ -40,6 +40,8 @@ not part of the pre-commit hook or GitHub Actions workflow.
 | `cache_test.go`, `history_test.go` | Cache hits, key separation by user/backend/command bytes, eviction, no caching of denials or partial approvals, fresh state after restart, bounded per-user history, review payload snapshots, and concurrent access. These tests guard against stale authorization and cross-user disclosure. |
 | `server_test.go`, `logging_test.go` | Real local SSH connections to the gateway and a test backend SSH server; client and backend identity separation; key and host-key checks; denied shells and forwarding; command output, stdin EOF, exit status, logs, and metrics. Logging tests also check bounded SSH and HTTP transport reasons and that credentials or raw commands stay out of default logs. |
 | `diagnostics_test.go`, `subscription_test.go` | Opt-in diagnostics, response redaction, bounded excerpts, safe Ollama replay commands, strict Ollama fenced-verdict handling, and an isolated fake Codex subprocess. Subscription tests reject tool use, approval requests, invalid responses, inherited API keys, unsafe skill paths, and timeout failures. |
+| `rclone_test.go` | Real rclone listings and concurrent downloads through SFTP, byte-for-byte results, rules/review decisions, and rejected uploads/deletes. Optional when rclone is installed. |
+| `file_review_test.go`, `sftp_test.go` | File-rule precedence, dedicated review payloads, failure/timeout denial before backend open, read-only protocol validation, handle isolation and cleanup, packet bounds, path logging, and OpenSSH scp interoperability. |
 | `metrics_test.go` | Metrics listener startup, occupied-port errors, shutdown, endpoint routing, and independent registries. |
 
 The SSH integration test creates temporary Ed25519 keys, starts both SSH servers
@@ -71,3 +73,13 @@ container's OS packages. Grype's source scan covers dependency findings in the
 checkout; the container build is a separate check. Add focused behavioral tests
 for authorization changes, precedence, malformed configuration, and bypass
 attempts, then run the full suite before committing.
+
+## Optional OpenSSH interoperability
+
+SFTP tests run real `scp` downloads through a local authenticated SSH fixture and
+OpenSSH `sftp-server -R` when those executables are installed. Set
+`SSHBALLPIT_TEST_SFTP_SERVER` if the server is not at
+`/usr/lib/openssh/sftp-server`. For a full backend daemon test, also set
+`SSHBALLPIT_TEST_SSHD=/absolute/path/to/sshd`; this starts a separate daemon with a
+temporary config and keys on loopback, without changing the existing sshd.
+See [SFTP testing](sftp.md) for scope and prerequisites.

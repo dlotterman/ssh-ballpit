@@ -335,7 +335,7 @@ func (a *tier1Approver) check(ctx context.Context, command string) *Tier1Decisio
 	decision, err := a.vote(ctx, command)
 	if err != nil || ctx.Err() != nil {
 		d.Reason = tier1Error
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if errors.Is(context.Cause(ctx), context.DeadlineExceeded) {
 			d.Reason = tier1Timeout
 		}
 		return d

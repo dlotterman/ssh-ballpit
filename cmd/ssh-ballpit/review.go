@@ -49,6 +49,13 @@ func review(ctx context.Context, config Config, user, command string) ([]Result,
 }
 
 func reviewWithHistory(ctx context.Context, config Config, user, command string, history recentHistory) ([]Result, bool) {
+	results, safe, _ := reviewProviders(ctx, config, func(ctx context.Context, provider Provider) (*Verdict, error) {
+		return askWithDiagnostics(ctx, provider, user, command, history, config.VerboseReviewLogs)
+	})
+	return results, safe
+}
+
+func reviewProviders(ctx context.Context, config Config, askProvider func(context.Context, Provider) (*Verdict, error)) ([]Result, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(config.ReviewSeconds)*time.Second)
 	defer cancel()
 	results := make([]Result, len(config.Providers))
@@ -57,10 +64,12 @@ func reviewWithHistory(ctx context.Context, config Config, user, command string,
 	for i, provider := range config.Providers {
 		go func(i int, provider Provider) {
 			started := time.Now()
-			verdict, err := askWithDiagnostics(ctx, provider, user, command, history, config.VerboseReviewLogs)
+			verdict, err := askProvider(ctx, provider)
 			result := Result{Name: provider.Name, Verdict: verdict}
 			if err != nil {
 				result.Error = err.Error()
+				var invalid invalidVerdictError
+				result.invalidVerdict = errors.As(err, &invalid)
 			} else {
 				result.Safe = !*verdict.Offensive && *verdict.Score < provider.Threshold
 			}
@@ -85,5 +94,6 @@ func reviewWithHistory(ctx context.Context, config Config, user, command string,
 	for _, result := range results {
 		safe = safe && result.Safe
 	}
-	return results, safe
+	err := context.Cause(ctx)
+	return results, safe && err == nil, err
 }

@@ -249,7 +249,7 @@ func TestCommandRulesSession(t *testing.T) {
 		requests := make(chan *ssh.Request, 1)
 		requests <- &ssh.Request{Type: "exec", Payload: ssh.Marshal(struct{ Command string }{tc.command})}
 		close(requests)
-		handleSession(context.Background(), c, "alice", "local", ch, requests, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), reviewer)
+		gatewaySession{config: c, user: "alice", backendUser: "local", logger: slog.New(slog.NewTextHandler(io.Discard, nil)), reviewer: reviewer}.handle(context.Background(), ch, requests, nil)
 		if ch.status != tc.status || calls.Load() != tc.calls {
 			t.Fatalf("%q: exit=%d calls=%d stderr=%q", tc.command, ch.status, calls.Load(), ch.stderr.String())
 		}
@@ -405,7 +405,7 @@ func TestSessionReviewFailureMessages(t *testing.T) {
 			requests := make(chan *ssh.Request, 1)
 			requests <- &ssh.Request{Type: "exec", Payload: ssh.Marshal(struct{ Command string }{"uptime"})}
 			close(requests)
-			handleSession(context.Background(), config, "alice", "local", channel, requests, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), newApprovalReviewer(config))
+			gatewaySession{config: config, user: "alice", backendUser: "local", logger: slog.New(slog.NewTextHandler(io.Discard, nil)), reviewer: newApprovalReviewer(config)}.handle(context.Background(), channel, requests, nil)
 			if channel.status != 126 || channel.stderr.String() != tc.message {
 				t.Fatalf("exit=%d stderr=%q", channel.status, channel.stderr.String())
 			}

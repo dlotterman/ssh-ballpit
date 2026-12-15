@@ -9,6 +9,11 @@ import (
 // Explicitly select log fields instead of serializing configuration structs:
 // providers can contain inline credentials and may gain new secret fields.
 func logStartupConfig(config Config) {
+	slog.Info("startup SFTP configuration", "enabled", config.SFTP.Enabled,
+		"backend_subsystem", config.SFTP.BackendSubsystem, "session_seconds", config.SFTP.SessionSeconds,
+		"max_handles", config.SFTP.MaxHandles, "log_file_paths", config.SFTP.LogFilePaths,
+		"whitelist_paths", len(config.SFTP.Whitelist.Paths), "whitelist_prefixes", len(config.SFTP.Whitelist.Prefixes),
+		"blacklist_paths", len(config.SFTP.Blacklist.Paths), "blacklist_prefixes", len(config.SFTP.Blacklist.Prefixes))
 	slog.Info("startup command rules configuration", "whitelist_patterns", len(config.commandRules.whitelist),
 		"blacklist_patterns", len(config.commandRules.blacklist), "precedence", "static_policy,blacklist,whitelist,approval_cache,tier1,tier2")
 	slog.Info("startup configuration",
