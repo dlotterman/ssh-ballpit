@@ -74,6 +74,10 @@ Nothing about this projects absolves the need for good SysAdmin and DevSecOps hy
 
 ## Run
 
+Docker Hub tags: `latest` and `sha-<full-commit-SHA>` (AMD64/ARM64).
+Publishing requires passing checks and runs on container-input or workflow
+changes pushed to `main`, or **Actions → CI and container → Run workflow → main**.
+
 ### Set up once
 
 From the directory where you want to keep configuration, create a private bind
